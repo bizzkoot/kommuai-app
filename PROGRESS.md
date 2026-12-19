@@ -187,3 +187,19 @@
   - Tracks `styleRevision` incremented inside `setStyle` callbacks so `ka2-alt-routes-layer`, `ka2-route-layer`, and `ka2-car-3d-layer` reliably re-attach after any theme/style reload; instant in-place recolor when switching between enhanced themes.
   - Added **Auto / Light / Dark** `MapAppearanceMode` selector replacing the single dark switch (`map_theme_mode` persisted in `kommu_nav`, migrating from `dark_map_mode`). `Auto` uses offline astronomical `computeSunSchedule(lat, lon)` (zenith 90.833°, UTC midnight wrap-around safe for MYT/UTC+8), re-checks every 60 s, and displays live `Night/Day now • Sunrise / Sunset`.
 - **Verified:** `gradle assembleDebug` succeeded; installed & launched on connected Android device via `adb`.
+
+### Session 13 — 2026-12-19 — Bypass/Split/Tunnel Banner Hints + 2-Way KA2 Feedback (Phase A + B)
+- **Phase A (`MalaysiaOsmClient.kt`, `NavCoordinator.kt`, `NavigationScreen.kt`):**
+  - Added `RoadHintType` / `RoadHint` and parsed `step.destinations`, `step.exits`, and **every** intersection in `step.intersections` (`parseIntersectionHints`) to detect mid-step bypass splits, forks, exit signs, and `tunnel` class entries that OSRM hides inside `continue`/`new name`/`turn straight` steps.
+  - Precomputed along-route distances for all hints in `NavCoordinator.prepareRoute()` with speed-scaled look-ahead (`900 m` at >= 70 km/h, `600 m` otherwise).
+  - Updated `NavigationScreen.kt` banner to show a compact split/exit/tunnel pill (`Keep left past exit • 320 m · Stay on DUKE`, `Tunnel ahead • 200 m`) and speed-scaled lane guidance (`750 m` highway / `450 m` city) that prioritizes the imminent mid-step split's lane arrows when closer than the main turn.
+  - Kept `schemaVersion: 1` route JSON payload strictly compatible with KA2 `route_engine.py`.
+- **Phase B (`kommuai/selfdrive/appbridged/appbridged.py`, `Ka2Repository.kt`, `NavCoordinator.kt`):**
+  - Added lightweight, backwards-compatible telemetry cues to `CHANNEL_VISUALISATION`: `bl` (blinker bitmask), `vMps` (`carState.vEgo`), `yr` (yaw rate `curvature * vEgo` clamped `[-2, 2]`), and `pt` (`modelV2.position` vertical slope `dz/dx` clamped `[-0.25, 0.25]`). Verified with `python3 -m py_compile`.
+  - Parsed new fields in `Ka2DriveState` with `receivedAtMs` freshness tracking (`<= 2.5 s`).
+  - Added safe advisory-only fusion in `NavCoordinator.onPhoneLocation` / `updateGuidance`:
+    - Opposite-blinker advisory within `180 m` of a split (`Right blinker — route keeps left`).
+    - Early yaw-rate divergence advisory within `60 m` of a split (`Veering right? Route keeps left`).
+    - Slope badge (`Ascending` / `Descending`) near splits/tunnels for flyover vs underpass context.
+    - Bounded tunnel/weak-GPS dead-reckoning (when `accuracyM > 40 m` and KA2 speed is fresh, capped at `60 s`) displaying `Weak GPS — using KA2 speed`.
+- **Verified:** `gradle assembleDebug` → `BUILD SUCCESSFUL in 6s`; `python3 -m py_compile appbridged.py` → clean. Needs on-device APK install + `appbridged.py` sync on KA2 for live road testing.

@@ -27,6 +27,29 @@ data class LaneInfo(
     val active: Boolean,
 )
 
+enum class RoadHintType {
+    SPLIT_KEEP_LEFT,
+    SPLIT_KEEP_RIGHT,
+    SPLIT_CENTER,
+    TUNNEL,
+    EXIT,
+}
+
+/** Mid-step road structure hint (bypass split, fork, exit sign, tunnel) derived from OSRM intersections. */
+data class RoadHint(
+    val latitude: Double,
+    val longitude: Double,
+    val type: RoadHintType,
+    val label: String,
+    val detail: String = "",
+    val lanes: List<LaneInfo> = emptyList(),
+    val destination: String = "",
+    val exitNumber: String = "",
+    val chosenBearing: Double? = null,
+    val altBearings: List<Double> = emptyList(),
+    val isTunnel: Boolean = false,
+)
+
 data class RouteStep(
     val latitude: Double,
     val longitude: Double,
@@ -39,6 +62,10 @@ data class RouteStep(
     val roadRef: String = "",
     val maneuverType: String = "",
     val maneuverModifier: String = "",
+    val destinations: String = "",
+    val exits: String = "",
+    val hasTunnelClass: Boolean = false,
+    val hints: List<RoadHint> = emptyList(),
 )
 
 /** Steps worth announcing: drops OSRM's "continue"/"new name"/"turn straight" road-name noise. */
@@ -369,11 +396,21 @@ object MalaysiaOsmClient {
                             val mod = man.optString("modifier", "")
                             val street = st.optString("name", "").trim()
                             val ref = st.optString("ref", "").trim()
+                            val destinations = st.optString("destinations", "").trim()
+                            val exits = st.optString("exits", "").trim()
                             val instruction = buildInstruction(type, mod, street)
                             val maneuverStr = if (mod.isNotBlank()) "$type $mod" else type
                             val intersections = st.optJSONArray("intersections")
                             val lanes = parseOsrmLanes(intersections)
                             val hasToll = hasTollIntersection(intersections) || isMalaysianTollRoad(ref, street)
+                            val hasTunnel = hasClassIntersection(intersections, "tunnel")
+                            val hints = parseIntersectionHints(
+                                intersections = intersections,
+                                roadName = street,
+                                roadRef = ref,
+                                destinations = destinations,
+                                exits = exits,
+                            )
                             steps.add(
                                 RouteStep(
                                     latitude = loc.getDouble(1),
@@ -387,6 +424,10 @@ object MalaysiaOsmClient {
                                     roadRef = ref,
                                     maneuverType = type.take(32),
                                     maneuverModifier = mod.take(32),
+                                    destinations = destinations.take(120),
+                                    exits = exits.take(32),
+                                    hasTunnelClass = hasTunnel,
+                                    hints = hints,
                                 )
                             )
                         }
@@ -420,21 +461,176 @@ object MalaysiaOsmClient {
         if (intersections == null || intersections.length() == 0) return emptyList()
         for (i in (intersections.length() - 1) downTo 0) {
             val lanesArr = intersections.optJSONObject(i)?.optJSONArray("lanes") ?: continue
-            if (lanesArr.length() == 0) continue
-            val result = ArrayList<LaneInfo>(lanesArr.length())
-            for (j in 0 until lanesArr.length()) {
-                val laneObj = lanesArr.optJSONObject(j) ?: continue
-                val indArr = laneObj.optJSONArray("indications") ?: JSONArray()
-                val dirs = ArrayList<String>(indArr.length())
-                for (k in 0 until indArr.length()) {
-                    val d = indArr.optString(k)
-                    if (d.isNotBlank()) dirs.add(d)
-                }
-                result.add(LaneInfo(directions = dirs, active = laneObj.optBoolean("valid", false)))
-            }
-            if (result.isNotEmpty()) return result
+            val parsed = parseLaneArray(lanesArr)
+            if (parsed.isNotEmpty()) return parsed
         }
         return emptyList()
+    }
+
+    private fun parseLaneArray(lanesArr: JSONArray?): List<LaneInfo> {
+        if (lanesArr == null || lanesArr.length() == 0) return emptyList()
+        val result = ArrayList<LaneInfo>(lanesArr.length())
+        for (j in 0 until lanesArr.length()) {
+            val laneObj = lanesArr.optJSONObject(j) ?: continue
+            val indArr = laneObj.optJSONArray("indications") ?: JSONArray()
+            val dirs = ArrayList<String>(indArr.length())
+            for (k in 0 until indArr.length()) {
+                val d = indArr.optString(k)
+                if (d.isNotBlank()) dirs.add(d)
+            }
+            result.add(LaneInfo(directions = dirs, active = laneObj.optBoolean("valid", false)))
+        }
+        return result
+    }
+
+    /** Signed angle difference in [-180, 180] from [fromDeg] to [toDeg]. */
+    private fun signedAngleDelta(fromDeg: Double, toDeg: Double): Double {
+        return ((toDeg - fromDeg + 540.0) % 360.0) - 180.0
+    }
+
+    /**
+     * Walks EVERY intersection along a step to detect mid-step bypass splits, forks, exits,
+     * and tunnel entries that OSRM hides inside "continue"/"new name"/"go straight" legs.
+     */
+    private fun parseIntersectionHints(
+        intersections: JSONArray?,
+        roadName: String,
+        roadRef: String,
+        destinations: String,
+        exits: String,
+    ): List<RoadHint> {
+        if (intersections == null || intersections.length() == 0) return emptyList()
+        val hints = ArrayList<RoadHint>()
+        val shortRoadName = abbreviateMalayRoad(roadName)
+        val roadLabel = when {
+            roadRef.isNotBlank() && shortRoadName.isNotBlank() -> "$shortRoadName ($roadRef)"
+            roadRef.isNotBlank() -> roadRef
+            shortRoadName.isNotBlank() -> shortRoadName
+            else -> ""
+        }
+        val cleanDest = abbreviateMalayRoad(destinations.replace(";", " / ").trim()).take(36)
+        var prevWasTunnel = false
+
+        for (i in 0 until intersections.length()) {
+            val obj = intersections.optJSONObject(i) ?: continue
+            val loc = obj.optJSONArray("location") ?: continue
+            val lon = loc.optDouble(0, Double.NaN)
+            val lat = loc.optDouble(1, Double.NaN)
+            if (!lat.isFinite() || !lon.isFinite()) continue
+
+            val classes = obj.optJSONArray("classes")
+            val isTunnel = jsonArrayContains(classes, "tunnel")
+            if (isTunnel && !prevWasTunnel) {
+                hints.add(
+                    RoadHint(
+                        latitude = lat,
+                        longitude = lon,
+                        type = RoadHintType.TUNNEL,
+                        label = "Tunnel",
+                        detail = if (roadLabel.isNotBlank()) "[$roadLabel]" else if (cleanDest.isNotBlank()) "[$cleanDest]" else "",
+                        destination = cleanDest,
+                        isTunnel = true,
+                    )
+                )
+            }
+            prevWasTunnel = isTunnel
+
+            val bearingsArr = obj.optJSONArray("bearings")
+            val entryArr = obj.optJSONArray("entry")
+            val outIdx = if (obj.has("out")) obj.optInt("out", -1) else -1
+            val inIdx = if (obj.has("in")) obj.optInt("in", -1) else -1
+            val lanes = parseLaneArray(obj.optJSONArray("lanes"))
+            val hasMixedLanes = lanes.any { it.active } && lanes.any { !it.active }
+
+            val altBearings = ArrayList<Double>()
+            var chosenBearing: Double? = null
+            if (bearingsArr != null && entryArr != null && outIdx in 0 until bearingsArr.length()) {
+                chosenBearing = bearingsArr.optDouble(outIdx)
+                for (b in 0 until bearingsArr.length()) {
+                    if (b == outIdx || b == inIdx) continue
+                    if (!entryArr.optBoolean(b, false)) continue
+                    val altB = bearingsArr.optDouble(b)
+                    val delta = kotlin.math.abs(signedAngleDelta(chosenBearing, altB))
+                    // Ignore perpendicular T-junction side streets unless lane arrows confirm a split.
+                    if (delta in 8.0..65.0 || (hasMixedLanes && delta <= 95.0)) {
+                        altBearings.add(altB)
+                    }
+                }
+            }
+
+            if (altBearings.isEmpty() && !hasMixedLanes) continue
+
+            val rightAlts = chosenBearing?.let { cb -> altBearings.count { signedAngleDelta(cb, it) > 8.0 } } ?: 0
+            val leftAlts = chosenBearing?.let { cb -> altBearings.count { signedAngleDelta(cb, it) < -8.0 } } ?: 0
+
+            val (type, label) = when {
+                exits.isNotBlank() && i == 0 -> RoadHintType.EXIT to "Exit $exits"
+                leftAlts > 0 && rightAlts > 0 -> RoadHintType.SPLIT_CENTER to "Stay centre"
+                rightAlts > 0 && leftAlts == 0 -> RoadHintType.SPLIT_KEEP_LEFT to "Keep left"
+                leftAlts > 0 && rightAlts == 0 -> RoadHintType.SPLIT_KEEP_RIGHT to "Keep right"
+                hasMixedLanes -> {
+                    val activeLeft = lanes.firstOrNull { it.active }?.directions?.any { it.contains("left") } == true
+                    val activeRight = lanes.firstOrNull { it.active }?.directions?.any { it.contains("right") } == true
+                    when {
+                        activeLeft && !activeRight -> RoadHintType.SPLIT_KEEP_LEFT to "Keep left"
+                        activeRight && !activeLeft -> RoadHintType.SPLIT_KEEP_RIGHT to "Keep right"
+                        else -> RoadHintType.SPLIT_CENTER to "Follow lanes"
+                    }
+                }
+                else -> continue
+            }
+
+            val detail = when {
+                cleanDest.isNotBlank() && roadLabel.isNotBlank() -> "[$roadLabel] [$cleanDest]"
+                cleanDest.isNotBlank() -> "[$cleanDest]"
+                roadLabel.isNotBlank() -> "[$roadLabel]"
+                else -> ""
+            }
+
+            // Dedupe very close hints of the same type inside a single step
+            val dup = hints.lastOrNull()?.let { prev ->
+                prev.type == type && distanceMeters(prev.latitude, prev.longitude, lat, lon) < 40.0
+            } ?: false
+            if (!dup) {
+                hints.add(
+                    RoadHint(
+                        latitude = lat,
+                        longitude = lon,
+                        type = type,
+                        label = label,
+                        detail = detail,
+                        lanes = lanes,
+                        destination = cleanDest,
+                        exitNumber = exits,
+                        chosenBearing = chosenBearing,
+                        altBearings = altBearings,
+                        isTunnel = isTunnel,
+                    )
+                )
+            }
+        }
+        return hints
+    }
+
+    private fun jsonArrayContains(arr: JSONArray?, target: String): Boolean {
+        if (arr == null) return false
+        for (i in 0 until arr.length()) {
+            if (arr.optString(i) == target) return true
+        }
+        return false
+    }
+
+    /** Shortens common Malaysian road prefixes so banner pills fit cleanly without truncation. */
+    fun abbreviateMalayRoad(raw: String): String {
+        if (raw.isBlank()) return raw
+        return raw
+            .replace(Regex("(?i)\\bJalan\\s+"), "Jln ")
+            .replace(Regex("(?i)\\bLebuhraya\\s+"), "Lbh ")
+            .replace(Regex("(?i)\\bPersiaran\\s+"), "Psrn ")
+            .replace(Regex("(?i)\\bLorong\\s+"), "Lrg ")
+            .replace(Regex("(?i)\\bTaman\\s+"), "Tmn ")
+            .replace(Regex("(?i)\\bLingkaran\\s+"), "Lgkrn ")
+            .trim()
     }
 
     private fun buildInstruction(type: String, modifier: String, street: String): String {
@@ -677,13 +873,14 @@ object MalaysiaOsmClient {
         return malaysianTollKeywords.any { upperName.contains(it) }
     }
 
-    private fun hasTollIntersection(intersections: JSONArray?): Boolean {
+    private fun hasTollIntersection(intersections: JSONArray?): Boolean =
+        hasClassIntersection(intersections, "toll")
+
+    private fun hasClassIntersection(intersections: JSONArray?, targetClass: String): Boolean {
         if (intersections == null) return false
         for (i in 0 until intersections.length()) {
             val classes = intersections.optJSONObject(i)?.optJSONArray("classes") ?: continue
-            for (c in 0 until classes.length()) {
-                if (classes.optString(c) == "toll") return true
-            }
+            if (jsonArrayContains(classes, targetClass)) return true
         }
         return false
     }

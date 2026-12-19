@@ -28,6 +28,11 @@ data class NavUiState(
     val remainingDistanceM: Double = 0.0,
     val remainingDurationSec: Double = 0.0,
     val offRoute: Boolean = false,
+    val upcomingHint: RoadHint? = null,
+    val upcomingHintDistanceM: Double = 0.0,
+    val isDeadReckoning: Boolean = false,
+    val ka2FeedbackWarning: String = "",
+    val ka2SlopeLabel: String = "",
     val voiceMuted: Boolean = false,
     val useMalayVoice: Boolean = false,
     val avoidTolls: Boolean = false,
@@ -80,10 +85,13 @@ class NavCoordinator(
     // Route progress (see prepareRoute / projectOnRoute)
     private var routeCum = DoubleArray(0)
     private var stepCum = DoubleArray(0)
+    private var preparedHints: List<Pair<Double, RoadHint>> = emptyList()
     private var lastProgressM = 0.0
     private var lastLat = 0.0
     private var lastLon = 0.0
     private var hasPosition = false
+    private var lastGoodGpsAtMs = 0L
+    private var lastDeadReckonTickMs = 0L
     private var offRouteSinceMs = 0L
     private var lastRerouteAtMs = 0L
     private var rerouting = false
@@ -409,6 +417,11 @@ class NavCoordinator(
                 remainingDistanceM = 0.0,
                 remainingDurationSec = 0.0,
                 offRoute = false,
+                upcomingHint = null,
+                upcomingHintDistanceM = 0.0,
+                isDeadReckoning = false,
+                ka2FeedbackWarning = "",
+                ka2SlopeLabel = "",
                 statusText = "Navigation cleared",
             )
         }
@@ -416,7 +429,10 @@ class NavCoordinator(
         lastHandledRequestId = ""
         routeCum = DoubleArray(0)
         stepCum = DoubleArray(0)
+        preparedHints = emptyList()
         lastProgressM = 0.0
+        lastGoodGpsAtMs = 0L
+        lastDeadReckonTickMs = 0L
         arrivalAnnounced = false
         offRouteSinceMs = 0L
         ka2Repo.navClearStops()
@@ -547,6 +563,7 @@ class NavCoordinator(
         speedMps: Double,
         accuracyM: Double = 8.0,
     ) {
+        val nowMs = System.currentTimeMillis()
         lastLat = lat
         lastLon = lon
         hasPosition = true
@@ -558,32 +575,60 @@ class NavCoordinator(
         var sendLat = lat
         var sendLon = lon
         var confidence = 0.95
+        var effectiveSpeedMps = speedMps
+        var deadReckoning = false
+        val ka2 = ka2Repo.driveState.value
+        val ka2Fresh = ka2Connected.value && ka2.receivedAtMs > 0L && (nowMs - ka2.receivedAtMs) <= 2500L
+        if (ka2Fresh && ka2.vEgoMps >= 0.0 && accuracyM > 40.0) {
+            effectiveSpeedMps = ka2.vEgoMps
+        }
+
         val route = _uiState.value.activeRoute
         if (route != null && route.geometry.size >= 2 && stepCum.size == route.steps.size && routeCum.size == route.geometry.size) {
-            val (cum, offRouteM) = projectOnRoute(route, lat, lon)
-            // Ignore backwards GPS jitter so the banner does not flicker to the previous turn
-            lastProgressM = maxOf(lastProgressM, cum)
-            updateGuidance(route, lastProgressM, offRouteM)
-            maybeReroute(route, offRouteM, lat, lon, System.currentTimeMillis())
-            if (offRouteM < 40.0) {
+            if (accuracyM <= 40.0) {
+                lastGoodGpsAtMs = nowMs
+                lastDeadReckonTickMs = nowMs
+                val (cum, offRouteM) = projectOnRoute(route, lat, lon)
+                // Ignore backwards GPS jitter so the banner does not flicker to the previous turn
+                lastProgressM = maxOf(lastProgressM, cum)
+                updateGuidance(route, lastProgressM, offRouteM, effectiveSpeedMps, ka2, ka2Fresh, deadReckoning = false)
+                maybeReroute(route, offRouteM, lat, lon, nowMs)
+                if (offRouteM < 40.0) {
+                    val onRoute = pointOnRoute(route, lastProgressM)
+                    sendLat = onRoute.first
+                    sendLon = onRoute.second
+                }
+                confidence = when {
+                    accuracyM <= 8.0 -> 0.95
+                    accuracyM <= 20.0 -> 0.9
+                    else -> 0.82
+                }
+            } else if (ka2Fresh && lastGoodGpsAtMs > 0L && (nowMs - lastGoodGpsAtMs) <= 60_000L) {
+                // Bounded dead-reckoning inside tunnels / under stacked flyovers using KA2 wheel speed.
+                val dtSec = ((nowMs - lastDeadReckonTickMs).coerceIn(0L, 3000L)) / 1000.0
+                lastDeadReckonTickMs = nowMs
+                lastProgressM = (lastProgressM + effectiveSpeedMps * dtSec).coerceAtMost(routeCum.last())
+                deadReckoning = true
                 val onRoute = pointOnRoute(route, lastProgressM)
                 sendLat = onRoute.first
                 sendLon = onRoute.second
-            }
-            confidence = when {
-                accuracyM <= 8.0 -> 0.95
-                accuracyM <= 20.0 -> 0.9
-                else -> 0.82
+                confidence = 0.8
+                updateGuidance(route, lastProgressM, offRouteM = 0.0, effectiveSpeedMps, ka2, ka2Fresh, deadReckoning = true)
+            } else {
+                val (cum, offRouteM) = projectOnRoute(route, lat, lon)
+                lastProgressM = maxOf(lastProgressM, cum)
+                updateGuidance(route, lastProgressM, offRouteM, effectiveSpeedMps, ka2, ka2Fresh, deadReckoning = false)
+                confidence = 0.8
             }
         }
 
-        // Stream phone GPS (route-snapped when available) to KA2
+        // Stream phone GPS (route-snapped or bounded dead-reckoned when available) to KA2
         ka2Repo.sendNavRoadMatch(
             latitude = sendLat,
             longitude = sendLon,
             bearing = bearing,
-            speedMps = speedMps,
-            stationaryHold = speedMps < 0.4,
+            speedMps = effectiveSpeedMps,
+            stationaryHold = effectiveSpeedMps < 0.4 && !deadReckoning,
             confidence = confidence,
         )
     }
@@ -602,7 +647,14 @@ class NavCoordinator(
             val s = route.steps[i]
             projectOnRoute(route, s.latitude, s.longitude).first
         }
+        preparedHints = route.steps.flatMap { step ->
+            step.hints.map { hint ->
+                projectOnRoute(route, hint.latitude, hint.longitude).first to hint
+            }
+        }.sortedBy { it.first }
         lastProgressM = 0.0
+        lastGoodGpsAtMs = 0L
+        lastDeadReckonTickMs = 0L
     }
 
     /** (distance along the route, distance off the route) for a GPS point. */
@@ -649,7 +701,15 @@ class NavCoordinator(
     private fun nextMeaningfulIndex(route: OsmRoute, currentIdx: Int): Int =
         meaningfulStepIndices(route).firstOrNull { it > currentIdx } ?: -1
 
-    private fun updateGuidance(route: OsmRoute, cum: Double, offRouteM: Double) {
+    private fun updateGuidance(
+        route: OsmRoute,
+        cum: Double,
+        offRouteM: Double,
+        speedMps: Double = 0.0,
+        ka2: com.kommu.companion.ble.Ka2DriveState? = null,
+        ka2Fresh: Boolean = false,
+        deadReckoning: Boolean = false,
+    ) {
         val steps = route.steps
         val meaningful = meaningfulStepIndices(route)
         if (steps.isEmpty() || meaningful.isEmpty()) return
@@ -657,6 +717,44 @@ class NavCoordinator(
         val afterIdx = meaningful.firstOrNull { it > upcomingIdx } ?: -1
         val distToTurn = (stepCum.getOrElse(upcomingIdx) { 0.0 } - cum).coerceAtLeast(0.0)
         val remainingM = (route.distanceM - cum).coerceAtLeast(0.0)
+
+        // Speed-scaled look-ahead for mid-step bypass splits / forks / tunnels.
+        val speedKph = speedMps * 3.6
+        val hintLookaheadM = if (speedKph >= 70.0) 900.0 else 600.0
+        val nextHintPair = preparedHints.firstOrNull { (hCum, _) -> hCum >= cum - 15.0 && (hCum - cum) <= hintLookaheadM }
+        val upcomingHint = nextHintPair?.second
+        val upcomingHintDist = nextHintPair?.let { (it.first - cum).coerceAtLeast(0.0) } ?: 0.0
+
+        // Advisory-only 2-way KA2 feedback: never overrides route or triggers steering.
+        var feedbackWarning = ""
+        var slopeLabel = ""
+        if (deadReckoning) {
+            feedbackWarning = "Weak GPS — using KA2 speed"
+        } else if (ka2Fresh && ka2 != null && upcomingHint != null) {
+            val nearSplit = upcomingHintDist <= 180.0
+            if (nearSplit && upcomingHint.type == RoadHintType.SPLIT_KEEP_LEFT && ka2.rightBlinker && !ka2.leftBlinker) {
+                feedbackWarning = "Right blinker — route keeps left"
+            } else if (nearSplit && upcomingHint.type == RoadHintType.SPLIT_KEEP_RIGHT && ka2.leftBlinker && !ka2.rightBlinker) {
+                feedbackWarning = "Left blinker — route keeps right"
+            } else if (upcomingHintDist <= 60.0 && ka2.vEgoMps > 3.0) {
+                // Positive curvature/yawRate = turning left in openpilot convention; negative = turning right.
+                val turningRight = ka2.yawRateRadS < -0.12
+                val turningLeft = ka2.yawRateRadS > 0.12
+                if (upcomingHint.type == RoadHintType.SPLIT_KEEP_LEFT && turningRight) {
+                    feedbackWarning = "Veering right? Route keeps left"
+                } else if (upcomingHint.type == RoadHintType.SPLIT_KEEP_RIGHT && turningLeft) {
+                    feedbackWarning = "Veering left? Route keeps right"
+                }
+            }
+            if (upcomingHintDist <= 250.0 || upcomingHint.isTunnel) {
+                slopeLabel = when {
+                    ka2.roadSlope >= 0.035 -> "Ascending"
+                    ka2.roadSlope <= -0.035 -> "Descending"
+                    else -> ""
+                }
+            }
+        }
+
         _uiState.update {
             it.copy(
                 currentStepIndex = upcomingIdx,
@@ -667,6 +765,11 @@ class NavCoordinator(
                 remainingDistanceM = remainingM,
                 remainingDurationSec = remainingDurationSec(route, cum),
                 offRoute = offRouteM > 60.0,
+                upcomingHint = upcomingHint,
+                upcomingHintDistanceM = upcomingHintDist,
+                isDeadReckoning = deadReckoning,
+                ka2FeedbackWarning = feedbackWarning,
+                ka2SlopeLabel = slopeLabel,
             )
         }
         if (!arrivalAnnounced && remainingM <= 60.0) {

@@ -1,6 +1,7 @@
 package com.kommu.companion.ui
 
 import android.app.Activity
+import com.kommu.companion.nav.MalaysiaOsmClient
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -448,13 +449,19 @@ fun NavigationScreen(navCoordinator: NavCoordinator) {
             navState.activeRoute?.let { route ->
                 val currentStep = route.steps.getOrNull(navState.currentStepIndex)
                 val nextStep = route.steps.getOrNull(navState.nextStepIndex)
-                // Lane guidance is only useful just before the junction (Google shows it ~300-450 m out)
-                val activeLanes = if (navState.distanceToTurnM <= 450.0) {
-                    currentStep?.lanes?.takeIf { it.isNotEmpty() }
-                        ?: nextStep?.lanes?.takeIf { it.isNotEmpty() }
-                        ?: emptyList()
-                } else {
-                    emptyList()
+                val hint = navState.upcomingHint
+                val hintDist = navState.upcomingHintDistanceM
+                val speedKph = gps.speedMps * 3.6
+                val laneThresholdM = if (speedKph >= 70.0) 750.0 else 450.0
+                // Prefer lane arrows from an imminent mid-step bypass/split when it is closer than the main turn.
+                val activeLanes = when {
+                    hint != null && hint.lanes.isNotEmpty() && hintDist <= laneThresholdM && hintDist < navState.distanceToTurnM ->
+                        hint.lanes
+                    navState.distanceToTurnM <= laneThresholdM ->
+                        currentStep?.lanes?.takeIf { it.isNotEmpty() }
+                            ?: nextStep?.lanes?.takeIf { it.isNotEmpty() }
+                            ?: emptyList()
+                    else -> emptyList()
                 }
                 // Mirror KA2's `nv` banner only when it is driving the SAME route we drew on the map
                 // (after an app restart the phone may have rebuilt a different alternative).
@@ -492,9 +499,12 @@ fun NavigationScreen(navCoordinator: NavCoordinator) {
                                 }
                                 val isStraightAhead = bannerDistance > turnPreviewThresholdM
                                 val displayPrimary = if (isStraightAhead && bannerPrimary.isNotBlank()) {
-                                    "Go straight, then $bannerPrimary"
+                                    val shortNext = MalaysiaOsmClient.abbreviateMalayRoad(bannerPrimary)
+                                        .replace(Regex("(?i)^take\\s+"), "")
+                                        .replaceFirstChar { it.lowercase() }
+                                    "Straight · then $shortNext"
                                 } else {
-                                    bannerPrimary.ifBlank { "Go straight" }
+                                    MalaysiaOsmClient.abbreviateMalayRoad(bannerPrimary).ifBlank { "Go straight" }
                                 }
                                 Surface(
                                     shape = RoundedCornerShape(12.dp),
@@ -565,14 +575,83 @@ fun NavigationScreen(navCoordinator: NavCoordinator) {
                                     )
                                     if (bannerSecondary.isNotBlank()) {
                                         Spacer(Modifier.height(4.dp))
+                                        val formattedSecondary = MalaysiaOsmClient.abbreviateMalayRoad(bannerSecondary)
+                                            .replace(Regex("(?i)\\bonto\\s+(.+)$")) { m -> "[${m.groupValues[1].trim()}]" }
                                         Text(
-                                            text = if (bannerSecondary.startsWith("Then", ignoreCase = true)) bannerSecondary else "Then: $bannerSecondary",
+                                            text = if (formattedSecondary.startsWith("Then", ignoreCase = true)) formattedSecondary else "Then: $formattedSecondary",
                                             style = MaterialTheme.typography.bodyMedium.copy(
                                                 fontSize = 15.sp,
                                                 lineHeight = 18.sp,
                                             ),
                                             color = Color(0xFFA7F3D0),
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
                                         )
+                                    }
+                                    if (hint != null) {
+                                        Spacer(Modifier.height(5.dp))
+                                        val hintIcon = when (hint.type) {
+                                            com.kommu.companion.nav.RoadHintType.SPLIT_KEEP_LEFT -> Icons.Default.ForkLeft
+                                            com.kommu.companion.nav.RoadHintType.SPLIT_KEEP_RIGHT -> Icons.Default.ForkRight
+                                            com.kommu.companion.nav.RoadHintType.SPLIT_CENTER -> Icons.Default.Straight
+                                            com.kommu.companion.nav.RoadHintType.EXIT -> Icons.Default.ForkRight
+                                            com.kommu.companion.nav.RoadHintType.TUNNEL -> Icons.Default.Straight
+                                        }
+                                        Surface(
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = if (hint.isTunnel) Color(0xFF1E3A5F) else Color(0xFF14532D),
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                            ) {
+                                                Icon(
+                                                    imageVector = hintIcon,
+                                                    contentDescription = null,
+                                                    tint = if (hint.isTunnel) Color(0xFF93C5FD) else Color(0xFF4ADE80),
+                                                    modifier = Modifier.size(15.dp),
+                                                )
+                                                Text(
+                                                    text = buildString {
+                                                        append(hint.label)
+                                                        if (hintDist >= 10.0) append(" • ${formatDistance(hintDist)}")
+                                                        if (hint.detail.isNotBlank()) append(" ${hint.detail}")
+                                                    },
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = if (hint.isTunnel) Color(0xFF93C5FD) else Color(0xFFD1FAE5),
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f, fill = false),
+                                                )
+                                                if (navState.ka2SlopeLabel.isNotBlank()) {
+                                                    Text(
+                                                        text = if (navState.ka2SlopeLabel == "Ascending") "↗" else "↘",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = Color(0xFFFDE68A),
+                                                        maxLines = 1,
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                    if (navState.ka2FeedbackWarning.isNotBlank()) {
+                                        Spacer(Modifier.height(4.dp))
+                                        Surface(
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = Color(0xFF78350F),
+                                        ) {
+                                            Text(
+                                                text = navState.ka2FeedbackWarning,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = Color(0xFFFDE68A),
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                                maxLines = 1,
+                                            )
+                                        }
                                     }
                                 }
                             }

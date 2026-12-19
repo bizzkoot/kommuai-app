@@ -95,8 +95,14 @@ data class Ka2DriveState(
     val experimentalMode: Boolean = false,
     val isDriverMonitoringActive: Boolean = false,
     val vEgoKph: Double = 0.0,
+    val vEgoMps: Double = 0.0,
     val vCruiseKph: Double = 0.0,
     val steeringDemand: Double = 0.0,
+    val leftBlinker: Boolean = false,
+    val rightBlinker: Boolean = false,
+    val yawRateRadS: Double = 0.0,
+    val roadSlope: Double = 0.0,
+    val receivedAtMs: Long = 0L,
     val alertText1: String = "",
     val alertText2: String = "",
     val alertStatus: String = "",
@@ -585,15 +591,25 @@ class Ka2Repository(val ble: Ka2BleManager) {
         val lanes = listOf("l1", "l2", "l3", "l4").map { parsePolyline(m[it] as? Map<String, Any?>) }
         val laneProbs = listOf("p1", "p2", "p3", "p4").map { (m[it] as? Number)?.toDouble() ?: 0.0 }
         val roadEdges = listOf("r1", "r2").map { parsePolyline(m[it] as? Map<String, Any?>) }
-        val vEgoMs = (m["vEgoCluster"] as? Number)?.toDouble() ?: 0.0
+        val vEgoClusterMs = (m["vEgoCluster"] as? Number)?.toDouble() ?: 0.0
+        val vMps = (m["vMps"] as? Number)?.toDouble() ?: vEgoClusterMs
+        val blinkerMask = (m["bl"] as? Number)?.toInt() ?: 0
+        val yawRate = (m["yr"] as? Number)?.toDouble() ?: 0.0
+        val roadSlope = (m["pt"] as? Number)?.toDouble() ?: 0.0
         _driveState.value = Ka2DriveState(
             enabled = (m["enabled"] as? Boolean) ?: false,
             state = (m["state"] as? String).orEmpty(),
             experimentalMode = (m["experimentalMode"] as? Boolean) ?: false,
             isDriverMonitoringActive = (m["isActiveMode"] as? Boolean) ?: false,
-            vEgoKph = vEgoMs * 3.6,
+            vEgoKph = vEgoClusterMs * 3.6,
+            vEgoMps = vMps,
             vCruiseKph = (m["vCruiseCluster"] as? Number)?.toDouble() ?: 0.0,
             steeringDemand = (m["steeringDemand"] as? Number)?.toDouble() ?: 0.0,
+            leftBlinker = (blinkerMask and 1) != 0,
+            rightBlinker = (blinkerMask and 2) != 0,
+            yawRateRadS = yawRate,
+            roadSlope = roadSlope,
+            receivedAtMs = System.currentTimeMillis(),
             alertText1 = (m["alertText1"] as? String).orEmpty(),
             alertText2 = (m["alertText2"] as? String).orEmpty(),
             alertStatus = (m["alertStatus"] as? String).orEmpty(),
