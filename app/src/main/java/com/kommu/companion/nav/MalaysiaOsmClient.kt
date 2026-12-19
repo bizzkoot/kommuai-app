@@ -35,6 +35,15 @@ data class RouteStep(
     val maneuver: String,
     val instruction: String,
     val lanes: List<LaneInfo> = emptyList(),
+    val hasTollClass: Boolean = false,
+    val roadRef: String = "",
+)
+
+data class TollSummary(
+    val tollCount: Int = 0,
+    val tolledKm: Double = 0.0,
+    val plazaNames: List<String> = emptyList(),
+    val estimatedRm: Double = 0.0,
 )
 
 data class OsmRoute(
@@ -44,6 +53,8 @@ data class OsmRoute(
     val geometry: List<RoutePoint>,
     val steps: List<RouteStep>,
     val ka2JsonBytes: ByteArray,
+    val label: String = "",
+    val tollSummary: TollSummary? = null,
 )
 
 /**
@@ -223,11 +234,69 @@ object MalaysiaOsmClient {
             if (avoidTolls) add("toll")
             if (avoidHighways) add("motorway")
         }
-        if (excludes.isNotEmpty()) {
+        val baseRoutes = if (excludes.isNotEmpty()) {
             val excluded = queryOsrmRoutes(startLat, startLon, endLat, endLon, excludes.joinToString(","))
-            if (excluded.isNotEmpty()) return@withContext excluded
+            excluded.ifEmpty { queryOsrmRoutes(startLat, startLon, endLat, endLon, null) }
+        } else {
+            queryOsrmRoutes(startLat, startLon, endLat, endLon, null)
+        }.toMutableList()
+
+        // If OSRM returned < 3 alternatives, try perpendicular via-waypoints to discover distinct corridors
+        if (baseRoutes.size in 1..2) {
+            val primary = baseRoutes.first()
+            val dLat = endLat - startLat
+            val dLon = endLon - startLon
+            val span = hypot(dLat, dLon)
+            if (span > 0.02) { // > ~2 km trip
+                val midLat = (startLat + endLat) / 2.0
+                val midLon = (startLon + endLon) / 2.0
+                val offset = span * 0.16
+                val perpLat = -dLon / span * offset
+                val perpLon = dLat / span * offset
+                val vias = listOf(
+                    midLat + perpLat to midLon + perpLon,
+                    midLat - perpLat to midLon - perpLon,
+                )
+                for ((vLat, vLon) in vias) {
+                    if (baseRoutes.size >= 3) break
+                    val viaRoute = queryOsrmViaRoute(startLat, startLon, vLat, vLon, endLat, endLon) ?: continue
+                    val tooLong = viaRoute.durationSec > primary.durationSec * 1.5
+                    val isDistinct = baseRoutes.none { existing ->
+                        abs(existing.distanceM - viaRoute.distanceM) < 400.0 &&
+                            abs(existing.durationSec - viaRoute.durationSec) < 45.0
+                    }
+                    if (!tooLong && isDistinct) {
+                        baseRoutes.add(viaRoute)
+                    }
+                }
+            }
         }
-        queryOsrmRoutes(startLat, startLon, endLat, endLon, null)
+
+        val capped = baseRoutes.take(3)
+        val minDuration = capped.minOfOrNull { it.durationSec } ?: 0.0
+        val labeled = capped.mapIndexed { idx, r ->
+            val autoLabel = when {
+                r.label.isNotBlank() -> r.label
+                r.durationSec <= minDuration + 1.0 && idx == 0 -> "Fastest"
+                else -> "Route ${idx + 1}"
+            }
+            r.copy(label = autoLabel)
+        }
+        enrichRoutesWithTolls(labeled)
+    }
+
+    private fun queryOsrmViaRoute(
+        startLat: Double,
+        startLon: Double,
+        viaLat: Double,
+        viaLon: Double,
+        endLat: Double,
+        endLon: Double,
+    ): OsmRoute? {
+        val url =
+            "https://router.project-osrm.org/route/v1/driving/$startLon,$startLat;$viaLon,$viaLat;$endLon,$endLat" +
+                "?overview=full&geometries=geojson&steps=true&continue_straight=true"
+        return parseOsrmUrl(url).firstOrNull()
     }
 
     private fun queryOsrmRoutes(
@@ -237,14 +306,21 @@ object MalaysiaOsmClient {
         endLon: Double,
         excludeParam: String?,
     ): List<OsmRoute> {
+        val excl = if (!excludeParam.isNullOrBlank()) "&exclude=$excludeParam" else ""
+        val url =
+            "https://router.project-osrm.org/route/v1/driving/$startLon,$startLat;$endLon,$endLat" +
+                "?overview=full&geometries=geojson&steps=true&alternatives=3$excl"
+        return parseOsrmUrl(url)
+    }
+
+    private fun parseOsrmUrl(url: String): List<OsmRoute> {
         return try {
-            val excl = if (!excludeParam.isNullOrBlank()) "&exclude=$excludeParam" else ""
-            val url =
-                "https://router.project-osrm.org/route/v1/driving/$startLon,$startLat;$endLon,$endLat" +
-                    "?overview=full&geometries=geojson&steps=true&alternatives=true$excl"
             val req = Request.Builder().url(url).header("User-Agent", USER_AGENT).build()
             client.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return emptyList()
+                if (!resp.isSuccessful) {
+                    android.util.Log.w("KommuNav", "OSRM HTTP ${resp.code} for $url")
+                    return emptyList()
+                }
                 val body = resp.body?.string() ?: return emptyList()
                 val root = JSONObject(body)
                 val routes = root.optJSONArray("routes") ?: return emptyList()
@@ -269,9 +345,12 @@ object MalaysiaOsmClient {
                             val type = man.optString("type", "turn")
                             val mod = man.optString("modifier", "")
                             val street = st.optString("name", "").trim()
+                            val ref = st.optString("ref", "").trim()
                             val instruction = buildInstruction(type, mod, street)
                             val maneuverStr = if (mod.isNotBlank()) "$type $mod" else type
-                            val lanes = parseOsrmLanes(st.optJSONArray("intersections"))
+                            val intersections = st.optJSONArray("intersections")
+                            val lanes = parseOsrmLanes(intersections)
+                            val hasToll = hasTollIntersection(intersections) || isMalaysianTollRoad(ref, street)
                             steps.add(
                                 RouteStep(
                                     latitude = loc.getDouble(1),
@@ -281,6 +360,8 @@ object MalaysiaOsmClient {
                                     maneuver = maneuverStr.take(64),
                                     instruction = instruction.take(500),
                                     lanes = lanes,
+                                    hasTollClass = hasToll,
+                                    roadRef = ref,
                                 )
                             )
                         }
@@ -406,6 +487,98 @@ object MalaysiaOsmClient {
         root.put("steps", stepsArr)
         root.put("speechInstructions", speechArr)
         return root.toString().toByteArray(Charsets.UTF_8)
+    }
+
+    private val malaysianTollRefs = setOf(
+        "E1", "E2", "E3", "E5", "E6", "E7", "E8", "E9", "E10", "E11", "E12", "E13",
+        "E14", "E15", "E17", "E18", "E19", "E20", "E21", "E22", "E23", "E25", "E26",
+        "E27", "E28", "E29", "E30", "E31", "E32", "E33", "E35", "E36", "E38", "E39",
+    )
+
+    private val malaysianTollKeywords = listOf(
+        "PLAZA TOL", "LEBUHRAYA UTARA-SELATAN", "UTARA - SELATAN", "PLUS",
+        "DUKE", "DUTA - ULU KELANG", "DUTA–ULU KELANG",
+        "LATAR", "KUALA LUMPUR - KUALA SELANGOR",
+        "KESAS", "LEBUHRAYA SHAH ALAM",
+        "LDP", "DAMANSARA - PUCHONG", "DAMANSARA–PUCHONG",
+        "SPRINT", "AKLEH", "AMPANG - KUALA LUMPUR",
+        "MEX", "LEBUHRAYA MAJU", "MAJU EXPRESSWAY",
+        "NPE", "PANTAI BARU",
+        "SILK", "LINGKARAN KAJANG",
+        "LEKAS", "KAJANG - SEREMBAN",
+        "SKVE", "LEMBAH KLANG SELATAN",
+        "NKVE", "LEMBAH KLANG BARU",
+        "SUKE", "SPE", "SETIAWANGSA - PANTAI",
+        "SMART", "TEROWONG SMART",
+        "EKVE", "WCE", "PANTAI BARAT",
+        "BESRAYA", "SUNGAI BESI",
+        "GRAND SAGA", "CHERAS - KAJANG",
+        "LKSA", "KEMUNING - SHAH ALAM",
+        "ELITE", "HUBUNGAN TENGAH",
+        "GUTHRIE", "KORIDOR GUTHRIE",
+        "KARAK", "LPT", "PANTAI TIMUR",
+    )
+
+    private fun isMalaysianTollRoad(ref: String, name: String): Boolean {
+        val refs = ref.uppercase().split(';', ',', ' ').map { it.trim() }
+        if (refs.any { it in malaysianTollRefs }) return true
+        val upperName = name.uppercase()
+        return malaysianTollKeywords.any { upperName.contains(it) }
+    }
+
+    private fun hasTollIntersection(intersections: JSONArray?): Boolean {
+        if (intersections == null) return false
+        for (i in 0 until intersections.length()) {
+            val classes = intersections.optJSONObject(i)?.optJSONArray("classes") ?: continue
+            for (c in 0 until classes.length()) {
+                if (classes.optString(c) == "toll") return true
+            }
+        }
+        return false
+    }
+
+    private fun enrichRoutesWithTolls(routes: List<OsmRoute>): List<OsmRoute> {
+        if (routes.isEmpty()) return routes
+        return routes.map { route ->
+            val tolledKm = route.steps.filter { it.hasTollClass }.sumOf { it.distanceM } / 1000.0
+            var segmentCount = 0
+            var inTollSegment = false
+            val refs = mutableListOf<String>()
+            for (st in route.steps) {
+                if (st.hasTollClass && st.distanceM >= 50.0) {
+                    if (!inTollSegment) {
+                        segmentCount++
+                        inTollSegment = true
+                    }
+                    st.roadRef.split(';', ',').map { it.trim() }.filter { it.isNotBlank() }.forEach { r ->
+                        if (r.uppercase() in malaysianTollRefs && r !in refs) refs.add(r)
+                    }
+                } else if (!st.hasTollClass && st.distanceM >= 150.0) {
+                    inTollSegment = false
+                }
+            }
+
+            val estimatedRm = when {
+                tolledKm < 0.5 -> 0.0
+                segmentCount <= 1 && tolledKm < 5.0 -> 2.50
+                tolledKm >= 15.0 -> max(segmentCount * 2.0, tolledKm * 0.13)
+                else -> max(segmentCount * 2.30, tolledKm * 0.14)
+            }
+            val roundedRm = kotlin.math.round(estimatedRm * 10.0) / 10.0
+            android.util.Log.i(
+                "KommuNav",
+                "Toll analysis ${route.label}: segments=$segmentCount tolledKm=%.1f rm=%.2f refs=$refs".format(tolledKm, roundedRm),
+            )
+
+            route.copy(
+                tollSummary = TollSummary(
+                    tollCount = if (tolledKm >= 0.5) max(1, segmentCount) else 0,
+                    tolledKm = tolledKm,
+                    plazaNames = refs,
+                    estimatedRm = roundedRm,
+                )
+            )
+        }
     }
 
     fun distanceMeters(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {

@@ -11,6 +11,7 @@ data class NavUiState(
     val isSearching: Boolean = false,
     val searchResults: List<PlaceResult> = emptyList(),
     val selectedDestination: PlaceResult? = null,
+    val isRoutePreview: Boolean = false,
     val alternativeRoutes: List<OsmRoute> = emptyList(),
     val selectedRouteIndex: Int = 0,
     val activeRoute: OsmRoute? = null,
@@ -69,7 +70,12 @@ class NavCoordinator(
         }
     }
 
-    fun selectDestinationAndRoute(place: PlaceResult, startLat: Double, startLon: Double) {
+    fun selectDestinationAndRoute(
+        place: PlaceResult,
+        startLat: Double,
+        startLon: Double,
+        autoStart: Boolean = false,
+    ) {
         scope.launch {
             _uiState.update {
                 it.copy(
@@ -88,23 +94,49 @@ class NavCoordinator(
                 _uiState.update { it.copy(statusText = "Failed to fetch OSM route") }
                 return@launch
             }
-            val route = routes.first()
-            Log.i("KommuNav", "OSRM routes=${routes.size} primary id=${route.routeId} dist=${route.distanceM.toInt()}m steps=${route.steps.size}")
-            val firstInst = route.steps.firstOrNull()?.instruction ?: "Proceed to route"
-            _uiState.update {
-                it.copy(
-                    alternativeRoutes = routes,
-                    selectedRouteIndex = 0,
-                    activeRoute = route,
-                    currentStepIndex = 0,
-                    nextInstruction = firstInst,
-                    distanceToTurnM = route.steps.firstOrNull()?.distanceM ?: 0.0,
-                    statusText = "Navigating: ${place.name}",
-                )
+            Log.i("KommuNav", "OSRM routes=${routes.size} primary id=${routes.first().routeId} dist=${routes.first().distanceM.toInt()}m")
+            if (autoStart) {
+                _uiState.update {
+                    it.copy(
+                        isRoutePreview = false,
+                        alternativeRoutes = routes,
+                        selectedRouteIndex = 0,
+                    )
+                }
+                startNavigation()
+            } else {
+                _uiState.update {
+                    it.copy(
+                        isRoutePreview = true,
+                        alternativeRoutes = routes,
+                        selectedRouteIndex = 0,
+                        activeRoute = null,
+                        statusText = "${routes.size} route${if (routes.size > 1) "s" else ""} to ${place.name}",
+                    )
+                }
             }
-            voiceAssistant.speak("Starting navigation to ${place.name}. $firstInst")
+        }
+    }
 
-            // Sync stop + phone GPS mode to KA2 if connected
+    fun startNavigation() {
+        val state = _uiState.value
+        val route = state.alternativeRoutes.getOrNull(state.selectedRouteIndex) ?: return
+        val place = state.selectedDestination
+        val firstInst = route.steps.firstOrNull()?.instruction ?: "Proceed to route"
+        _uiState.update {
+            it.copy(
+                isRoutePreview = false,
+                activeRoute = route,
+                currentStepIndex = 0,
+                nextInstruction = firstInst,
+                distanceToTurnM = route.steps.firstOrNull()?.distanceM ?: 0.0,
+                statusText = "Navigating: ${place?.name ?: "Destination"}",
+            )
+        }
+        voiceAssistant.speak("Starting navigation to ${place?.name ?: "destination"}. $firstInst")
+
+        // Sync stop + phone GPS mode to KA2 if connected
+        if (place != null) {
             ka2Repo.setNavLocationSource("phone")
             ka2Repo.navAddStop(place.name, place.latitude, place.longitude, place.address)
             ka2Repo.deviceState.value.navRouteRequest?.let { handleKa2RouteRequest(it) }
@@ -114,6 +146,10 @@ class NavCoordinator(
     fun selectRoute(index: Int) {
         val routes = _uiState.value.alternativeRoutes
         val route = routes.getOrNull(index) ?: return
+        if (_uiState.value.isRoutePreview) {
+            _uiState.update { it.copy(selectedRouteIndex = index) }
+            return
+        }
         val firstInst = route.steps.firstOrNull()?.instruction ?: "Proceed to route"
         _uiState.update {
             it.copy(
@@ -148,19 +184,22 @@ class NavCoordinator(
     }
 
     fun setAvoidTolls(avoid: Boolean, curLat: Double, curLon: Double) {
+        val wasNavigating = _uiState.value.activeRoute != null
         _uiState.update { it.copy(avoidTolls = avoid) }
-        _uiState.value.selectedDestination?.let { selectDestinationAndRoute(it, curLat, curLon) }
+        _uiState.value.selectedDestination?.let { selectDestinationAndRoute(it, curLat, curLon, autoStart = wasNavigating) }
     }
 
     fun setAvoidHighways(avoid: Boolean, curLat: Double, curLon: Double) {
+        val wasNavigating = _uiState.value.activeRoute != null
         _uiState.update { it.copy(avoidHighways = avoid) }
-        _uiState.value.selectedDestination?.let { selectDestinationAndRoute(it, curLat, curLon) }
+        _uiState.value.selectedDestination?.let { selectDestinationAndRoute(it, curLat, curLon, autoStart = wasNavigating) }
     }
 
     fun clearNavigation() {
         _uiState.update {
             it.copy(
                 selectedDestination = null,
+                isRoutePreview = false,
                 alternativeRoutes = emptyList(),
                 selectedRouteIndex = 0,
                 activeRoute = null,

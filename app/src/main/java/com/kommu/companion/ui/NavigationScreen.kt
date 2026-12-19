@@ -4,18 +4,21 @@ import android.app.Activity
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.RadialGradient
+import android.graphics.Shader
 import android.speech.RecognizerIntent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -29,6 +32,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
@@ -44,18 +48,21 @@ import kotlinx.coroutines.launch
 import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.camera.CameraUpdateFactory
 import org.maplibre.android.geometry.LatLng
+import org.maplibre.android.geometry.LatLngBounds
+import org.maplibre.android.maps.MapLibreMap
 import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.Style
+import org.maplibre.android.style.expressions.Expression
+import org.maplibre.android.style.layers.FillExtrusionLayer
 import org.maplibre.android.style.layers.LineLayer
 import org.maplibre.android.style.layers.Property
 import org.maplibre.android.style.layers.PropertyFactory
-import org.maplibre.android.style.layers.SymbolLayer
 import org.maplibre.android.style.sources.GeoJsonSource
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun NavigationScreen(navCoordinator: NavCoordinator) {
     val focusManager = LocalFocusManager.current
@@ -63,8 +70,10 @@ fun NavigationScreen(navCoordinator: NavCoordinator) {
     val navState by navCoordinator.uiState.collectAsState()
     val gps by NavForegroundService.gpsState.collectAsState()
     var recenterTrigger by remember { mutableIntStateOf(0) }
+    var isFollowingGps by remember { mutableStateOf(true) }
     var is3dTilt by remember { mutableStateOf(true) }
     var showNavOptions by remember { mutableStateOf(false) }
+    var showRouteChooserSheet by remember { mutableStateOf(false) }
     var showFavoritesDialog by remember { mutableStateOf(false) }
     var showSearchDuringNav by remember { mutableStateOf(false) }
     var editSavedTarget by remember { mutableStateOf<String?>(null) } // "home" or "work"
@@ -92,19 +101,31 @@ fun NavigationScreen(navCoordinator: NavCoordinator) {
         }
     }
 
+    val previewRoute = if (navState.isRoutePreview) {
+        navState.alternativeRoutes.getOrNull(navState.selectedRouteIndex)
+    } else {
+        null
+    }
+    val displayedRoute = navState.activeRoute ?: previewRoute
+
     Box(modifier = Modifier.fillMaxSize()) {
         MalaysiaOsmMapView(
             lat = gps.latitude,
             lon = gps.longitude,
             bearing = gps.bearing,
-            route = navState.activeRoute,
+            speedMps = gps.speedMps,
+            route = displayedRoute,
             allRoutes = navState.alternativeRoutes,
+            isNavigating = navState.activeRoute != null,
+            isRoutePreview = navState.isRoutePreview,
+            isFollowingGps = isFollowingGps,
             recenterTrigger = recenterTrigger,
             is3dTilt = is3dTilt,
             darkMapMode = darkMapMode,
             satelliteMode = satelliteMode,
             pendingPin = pendingPin,
             jumpToPinTrigger = jumpToPinTrigger,
+            onUserPanMap = { isFollowingGps = false },
             onCameraTargetChanged = { newLat, newLon ->
                 pendingPin?.let { cur ->
                     pendingPin = cur.copy(latitude = newLat, longitude = newLon)
@@ -133,8 +154,8 @@ fun NavigationScreen(navCoordinator: NavCoordinator) {
                 .align(Alignment.TopCenter),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            // Search Bar (auto-hidden during active navigation unless user taps Search icon)
-            if (navState.activeRoute == null || showSearchDuringNav) {
+            // Search Bar (auto-hidden during active navigation or route preview unless user taps Search icon)
+            if ((navState.activeRoute == null && !navState.isRoutePreview) || showSearchDuringNav) {
                 Card(
                     shape = RoundedCornerShape(14.dp),
                     colors = CardDefaults.cardColors(containerColor = Color(0xEE141821)),
@@ -198,7 +219,7 @@ fun NavigationScreen(navCoordinator: NavCoordinator) {
             }
 
             // Quick Saved Places: Home, Work, Favourites (tap to go, long-press to edit/clear)
-            if (navState.activeRoute == null && pendingPin == null) {
+            if (navState.activeRoute == null && !navState.isRoutePreview && pendingPin == null) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -417,26 +438,6 @@ fun NavigationScreen(navCoordinator: NavCoordinator) {
                                 LaneGuidanceStrip(lanes = activeLanes)
                             }
                         }
-
-                        // Alternative Route Chooser (when OSRM returns > 1 route)
-                        if (navState.alternativeRoutes.size > 1) {
-                            Spacer(Modifier.height(8.dp))
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                itemsIndexed(navState.alternativeRoutes) { idx, alt ->
-                                    val selected = idx == navState.selectedRouteIndex
-                                    FilterChip(
-                                        selected = selected,
-                                        onClick = { navCoordinator.selectRoute(idx) },
-                                        label = {
-                                            Text(
-                                                "Route ${idx + 1}: %.1f km • %.0f min".format(alt.distanceM / 1000.0, alt.durationSec / 60.0),
-                                                style = MaterialTheme.typography.labelSmall,
-                                            )
-                                        },
-                                    )
-                                }
-                            }
-                        }
                     }
                 }
             }
@@ -446,13 +447,21 @@ fun NavigationScreen(navCoordinator: NavCoordinator) {
         Column(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .padding(end = 12.dp, bottom = if (navState.activeRoute != null && pendingPin == null) 76.dp else 12.dp),
+                .padding(
+                    end = 12.dp,
+                    bottom = when {
+                        navState.isRoutePreview && pendingPin == null -> 250.dp
+                        navState.activeRoute != null && pendingPin == null -> 84.dp
+                        else -> 12.dp
+                    },
+                ),
             verticalArrangement = Arrangement.spacedBy(8.dp),
             horizontalAlignment = Alignment.End,
         ) {
             SmallFloatingActionButton(
                 onClick = {
                     is3dTilt = !is3dTilt
+                    isFollowingGps = true
                     recenterTrigger++
                 },
                 containerColor = Color(0xEE141821),
@@ -461,9 +470,12 @@ fun NavigationScreen(navCoordinator: NavCoordinator) {
                 Text(if (is3dTilt) "3D" else "2D", fontWeight = FontWeight.Bold)
             }
             FloatingActionButton(
-                onClick = { recenterTrigger++ },
-                containerColor = Color(0xEE141821),
-                contentColor = Color(0xFF4ADE80),
+                onClick = {
+                    isFollowingGps = true
+                    recenterTrigger++
+                },
+                containerColor = if (!isFollowingGps && navState.activeRoute != null) Color(0xFF22C55E) else Color(0xEE141821),
+                contentColor = if (!isFollowingGps && navState.activeRoute != null) Color(0xFF0B1320) else Color(0xFF4ADE80),
             ) {
                 Icon(Icons.Default.MyLocation, contentDescription = "Recenter GPS")
             }
@@ -520,6 +532,77 @@ fun NavigationScreen(navCoordinator: NavCoordinator) {
             }
         }
 
+        // Route Preview & Alternative Route Chooser (before pressing Start)
+        if (navState.isRoutePreview && navState.alternativeRoutes.isNotEmpty() && pendingPin == null) {
+            val fastestSec = navState.alternativeRoutes.minOf { it.durationSec }
+            Card(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                    .fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = Color(0xF2141821)),
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = navState.selectedDestination?.name ?: "Choose Route",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = "${navState.alternativeRoutes.size} route${if (navState.alternativeRoutes.size > 1) "s" else ""} found",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(0xFF9CA3AF),
+                            )
+                        }
+                        IconButton(
+                            onClick = { navCoordinator.clearNavigation() },
+                            modifier = Modifier.size(32.dp),
+                        ) {
+                            Icon(Icons.Default.Close, contentDescription = "Cancel", tint = Color(0xFFFCA5A5))
+                        }
+                    }
+
+                    navState.alternativeRoutes.forEachIndexed { idx, alt ->
+                        RouteOptionRow(
+                            route = alt,
+                            index = idx,
+                            selected = idx == navState.selectedRouteIndex,
+                            fastestSec = fastestSec,
+                            onClick = { navCoordinator.selectRoute(idx) },
+                        )
+                    }
+
+                    Button(
+                        onClick = {
+                            isFollowingGps = true
+                            navCoordinator.startNavigation()
+                            recenterTrigger++
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF22C55E)),
+                    ) {
+                        Icon(Icons.Default.Navigation, contentDescription = null, tint = Color(0xFF0B1320))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Start Navigation", fontWeight = FontWeight.Bold, color = Color(0xFF0B1320))
+                    }
+                }
+            }
+        }
+
         // Bottom Trip Bar (when navigating) OR subtle GPS Pill (when idle, above MapLibre watermark)
         val activeRoute = navState.activeRoute
         if (activeRoute != null && pendingPin == null) {
@@ -553,6 +636,30 @@ fun NavigationScreen(navCoordinator: NavCoordinator) {
                         )
                     }
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        OutlinedButton(
+                            onClick = { showRouteChooserSheet = true },
+                            modifier = Modifier.height(36.dp),
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                            border = BorderStroke(1.dp, Color(0xFF334155)),
+                        ) {
+                            Icon(
+                                Icons.Default.AltRoute,
+                                contentDescription = "Routes",
+                                tint = Color(0xFF93C5FD),
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = if (navState.alternativeRoutes.size > 1) {
+                                    "Routes (${navState.alternativeRoutes.size})"
+                                } else {
+                                    "Routes"
+                                },
+                                style = MaterialTheme.typography.labelMedium,
+                                color = Color.White,
+                            )
+                        }
                         Surface(shape = RoundedCornerShape(8.dp), color = Color(0xFF1F2937)) {
                             IconButton(onClick = { navCoordinator.previewStep(-1) }, modifier = Modifier.size(36.dp)) {
                                 Icon(Icons.Default.ChevronLeft, contentDescription = "Previous Step", tint = Color.White, modifier = Modifier.size(20.dp))
@@ -576,7 +683,7 @@ fun NavigationScreen(navCoordinator: NavCoordinator) {
                     }
                 }
             }
-        } else {
+        } else if (!navState.isRoutePreview) {
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
@@ -593,6 +700,42 @@ fun NavigationScreen(navCoordinator: NavCoordinator) {
                     style = MaterialTheme.typography.labelSmall,
                     color = Color(0xFFD1D5DB),
                 )
+            }
+        }
+    }
+
+    // In-Drive Alternative Route Chooser Sheet
+    if (showRouteChooserSheet && navState.alternativeRoutes.isNotEmpty()) {
+        val fastestSec = navState.alternativeRoutes.minOf { it.durationSec }
+        ModalBottomSheet(
+            onDismissRequest = { showRouteChooserSheet = false },
+            containerColor = Color(0xFF141821),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    text = "Choose Route (${navState.alternativeRoutes.size})",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                )
+                navState.alternativeRoutes.forEachIndexed { idx, alt ->
+                    RouteOptionRow(
+                        route = alt,
+                        index = idx,
+                        selected = idx == navState.selectedRouteIndex,
+                        fastestSec = fastestSec,
+                        onClick = {
+                            navCoordinator.selectRoute(idx)
+                            showRouteChooserSheet = false
+                        },
+                    )
+                }
+                Spacer(Modifier.height(16.dp))
             }
         }
     }
@@ -833,31 +976,61 @@ private fun maneuverIcon(maneuver: String) = when {
     else -> Icons.Default.ArrowUpward
 }
 
-private fun createCarArrowBitmap(): Bitmap {
-    val size = 112
-    val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-    val canvas = Canvas(bmp)
-    val cx = size / 2f
-    val cy = size / 2f
+private fun build3dCarGeoJson(
+    lat: Double,
+    lon: Double,
+    headingDeg: Double,
+    zoom: Double,
+): String {
+    // Scale car footprint cleanly by zoom so it's always wider than the road line
+    val scale = Math.pow(2.0, (16.2 - zoom).coerceIn(-1.2, 4.0))
+    val cosLat = kotlin.math.cos(Math.toRadians(lat)).coerceAtLeast(0.2)
+    val rad = Math.toRadians(headingDeg)
+    val sinH = kotlin.math.sin(rad)
+    val cosH = kotlin.math.cos(rad)
 
-    val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.WHITE }
-    canvas.drawCircle(cx, cy, 46f, ringPaint)
-    val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.parseColor("#0F172A") }
-    canvas.drawCircle(cx, cy, 40f, bgPaint)
+    fun localRect(
+        xMin: Double,
+        xMax: Double,
+        yMin: Double,
+        yMax: Double,
+        base: Double,
+        height: Double,
+        color: String,
+    ): String {
+        val corners = listOf(
+            xMin to yMin,
+            xMax to yMin,
+            xMax to yMax,
+            xMin to yMax,
+            xMin to yMin,
+        )
+        val ring = corners.joinToString(",") { (lx, ly) ->
+            val rx = (lx * cosH + ly * sinH) * scale
+            val ry = (-lx * sinH + ly * cosH) * scale
+            val dLat = ry / 111_320.0
+            val dLon = rx / (111_320.0 * cosLat)
+            "[${lon + dLon},${lat + dLat}]"
+        }
+        return """{"type":"Feature","properties":{"base":$base,"height":$height,"color":"$color"},"geometry":{"type":"Polygon","coordinates":[[$ring]]}}"""
+    }
 
-    val arrowPath = Path().apply {
-        moveTo(cx, cy - 28f)
-        lineTo(cx + 22f, cy + 20f)
-        lineTo(cx, cy + 10f)
-        lineTo(cx - 22f, cy + 20f)
-        close()
-    }
-    val arrowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = android.graphics.Color.parseColor("#4ADE80")
-        style = Paint.Style.FILL
-    }
-    canvas.drawPath(arrowPath, arrowPaint)
-    return bmp
+    val features = listOf(
+        // Main 3D chassis
+        localRect(-4.6, 4.6, -9.2, 9.2, 0.0, 4.2 * scale, "#1E293B"),
+        // Tinted cabin / windshield block
+        localRect(-3.6, 3.6, -4.4, 5.2, 4.2 * scale, 7.6 * scale, "#38BDF8"),
+        // Kommu emerald roof cap
+        localRect(-3.3, 3.3, -3.2, 3.6, 7.6 * scale, 8.4 * scale, "#22C55E"),
+        // Front headlights
+        localRect(-3.8, -1.6, 8.4, 9.5, 1.5 * scale, 3.6 * scale, "#FEF08A"),
+        localRect(1.6, 3.8, 8.4, 9.5, 1.5 * scale, 3.6 * scale, "#FEF08A"),
+        // Rear taillights
+        localRect(-3.8, -1.6, -9.5, -8.4, 1.5 * scale, 3.6 * scale, "#EF4444"),
+        localRect(1.6, 3.8, -9.5, -8.4, 1.5 * scale, 3.6 * scale, "#EF4444"),
+    ).joinToString(",")
+
+    return """{"type":"FeatureCollection","features":[$features]}"""
 }
 
 private fun bearingBetween(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
@@ -868,6 +1041,29 @@ private fun bearingBetween(lat1: Double, lon1: Double, lat2: Double, lon2: Doubl
     val x = kotlin.math.cos(phi1) * kotlin.math.sin(phi2) -
         kotlin.math.sin(phi1) * kotlin.math.cos(phi2) * kotlin.math.cos(dLon)
     return (Math.toDegrees(kotlin.math.atan2(y, x)) + 360.0) % 360.0
+}
+
+private fun offsetLatLon(lat: Double, lon: Double, bearingDeg: Double, distanceM: Double): LatLng {
+    if (distanceM <= 0.0) return LatLng(lat, lon)
+    val r = 6_371_000.0
+    val d = distanceM / r
+    val brng = Math.toRadians(bearingDeg)
+    val lat1 = Math.toRadians(lat)
+    val lon1 = Math.toRadians(lon)
+    val lat2 = kotlin.math.asin(
+        kotlin.math.sin(lat1) * kotlin.math.cos(d) +
+            kotlin.math.cos(lat1) * kotlin.math.sin(d) * kotlin.math.cos(brng)
+    )
+    val lon2 = lon1 + kotlin.math.atan2(
+        kotlin.math.sin(brng) * kotlin.math.sin(d) * kotlin.math.cos(lat1),
+        kotlin.math.cos(d) - kotlin.math.sin(lat1) * kotlin.math.sin(lat2)
+    )
+    return LatLng(Math.toDegrees(lat2), Math.toDegrees(lon2))
+}
+
+private fun lerpAngleDeg(currentDeg: Double, targetDeg: Double, alpha: Double): Double {
+    val diff = ((targetDeg - currentDeg + 540.0) % 360.0) - 180.0
+    return (currentDeg + diff * alpha + 360.0) % 360.0
 }
 
 @Composable
@@ -917,23 +1113,147 @@ private fun LaneGuidanceStrip(lanes: List<LaneInfo>) {
 }
 
 @Composable
+private fun RouteOptionRow(
+    route: OsmRoute,
+    index: Int,
+    selected: Boolean,
+    fastestSec: Double,
+    onClick: () -> Unit,
+) {
+    val deltaMin = ((route.durationSec - fastestSec) / 60.0).toInt()
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = if (selected) Color(0xFF14532D) else Color(0xFF1E2430),
+        border = if (selected) BorderStroke(1.5.dp, Color(0xFF4ADE80)) else null,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 9.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = if (selected) Color(0xFF22C55E) else Color(0xFF334155),
+                    ) {
+                        Text(
+                            text = route.label.ifBlank { "Route ${index + 1}" },
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = if (selected) Color(0xFF0B1320) else Color.White,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        )
+                    }
+                    if (deltaMin > 0) {
+                        Text(
+                            text = "+$deltaMin min",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color(0xFFFBBF24),
+                        )
+                    }
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(
+                        text = "%.1f km".format(route.distanceM / 1000.0),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color(0xFFD1D5DB),
+                    )
+                    Text(
+                        text = "%.0f min".format(route.durationSec / 60.0),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = if (selected) Color(0xFF4ADE80) else Color.White,
+                    )
+                }
+            }
+
+            route.tollSummary?.let { toll ->
+                val isFree = toll.tollCount == 0 && toll.tolledKm < 0.5
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(5.dp),
+                        color = if (isFree) Color(0xFF064E3B) else Color(0xFF451A03),
+                    ) {
+                        val badgeText = when {
+                            isFree -> "Toll-Free"
+                            toll.tollCount > 0 -> "${toll.tollCount} Toll${if (toll.tollCount > 1) "s" else ""}"
+                            else -> "Toll Road"
+                        }
+                        Text(
+                            text = badgeText,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (isFree) Color(0xFF6EE7B7) else Color(0xFFFBBF24),
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                        )
+                    }
+                    if (!isFree) {
+                        val details = buildList {
+                            if (toll.tolledKm >= 0.5) add("%.1f km tolled".format(toll.tolledKm))
+                            if (toll.estimatedRm > 0.0) add("Est. RM %.2f".format(toll.estimatedRm))
+                            if (toll.plazaNames.isNotEmpty()) add(toll.plazaNames.take(2).joinToString(", "))
+                        }.joinToString(" • ")
+                        if (details.isNotBlank()) {
+                            Text(
+                                text = details,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(0xFFFDE68A),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun MalaysiaOsmMapView(
     lat: Double,
     lon: Double,
     bearing: Double?,
+    speedMps: Double,
     route: OsmRoute?,
     allRoutes: List<OsmRoute>,
+    isNavigating: Boolean,
+    isRoutePreview: Boolean,
+    isFollowingGps: Boolean,
     recenterTrigger: Int,
     is3dTilt: Boolean,
     darkMapMode: Boolean,
     satelliteMode: Boolean,
     pendingPin: com.kommu.companion.nav.PlaceResult?,
     jumpToPinTrigger: Int,
+    onUserPanMap: () -> Unit,
     onCameraTargetChanged: (Double, Double) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val density = LocalDensity.current
     val currentOnTargetChanged by rememberUpdatedState(onCameraTargetChanged)
+    val currentOnUserPanMap by rememberUpdatedState(onUserPanMap)
+    var smoothedBearing by remember { mutableDoubleStateOf(bearing ?: 0.0) }
     val styleBuilder = remember(darkMapMode, satelliteMode) {
         if (satelliteMode) {
             val satJson = """
@@ -973,6 +1293,11 @@ private fun MalaysiaOsmMapView(
                         .tilt(if (is3dTilt) 50.0 else 0.0)
                         .build()
                 }
+                map.addOnCameraMoveStartedListener { reason ->
+                    if (reason == MapLibreMap.OnCameraMoveStartedListener.REASON_API_GESTURE) {
+                        currentOnUserPanMap()
+                    }
+                }
                 map.addOnCameraIdleListener {
                     val target = map.cameraPosition.target ?: return@addOnCameraIdleListener
                     currentOnTargetChanged(target.latitude, target.longitude)
@@ -1000,15 +1325,76 @@ private fun MalaysiaOsmMapView(
         }
     }
 
-    LaunchedEffect(recenterTrigger, is3dTilt) {
+    // Fit camera to show all routes during Route Preview (flat 2D top-down with dp->px padding)
+    LaunchedEffect(isRoutePreview, allRoutes) {
+        if (!isRoutePreview || allRoutes.isEmpty()) return@LaunchedEffect
+        val points = allRoutes.flatMap { it.geometry }
+        if (points.size < 2) return@LaunchedEffect
+        val leftPx = with(density) { 48.dp.roundToPx() }
+        val topPx = with(density) { 72.dp.roundToPx() }
+        val rightPx = with(density) { 48.dp.roundToPx() }
+        val bottomPx = with(density) { (170 + allRoutes.size * 68).dp.roundToPx() }
+        mapView.getMapAsync { map ->
+            val bounds = LatLngBounds.Builder().apply {
+                include(LatLng(lat, lon))
+                points.forEach { include(LatLng(it.latitude, it.longitude)) }
+            }.build()
+            val cam = map.getCameraForLatLngBounds(
+                bounds,
+                intArrayOf(leftPx, topPx, rightPx, bottomPx),
+                0.0,
+                0.0,
+            )
+            if (cam != null) {
+                map.animateCamera(CameraUpdateFactory.newCameraPosition(cam), 650)
+            } else {
+                map.animateCamera(CameraUpdateFactory.newLatLngBounds(bounds, leftPx, topPx, rightPx, bottomPx), 650)
+            }
+        }
+    }
+
+    // Continuous Google Maps-style car-following camera (with low-speed bearing guard, auto-zoom & look-ahead)
+    LaunchedEffect(lat, lon, bearing, speedMps, isFollowingGps, isNavigating, isRoutePreview, is3dTilt, recenterTrigger) {
+        if (!isFollowingGps || isRoutePreview || pendingPin != null) return@LaunchedEffect
+        val fallbackBearing = route?.geometry?.let { g ->
+            if (g.size >= 2) bearingBetween(g[0].latitude, g[0].longitude, g[1].latitude, g[1].longitude) else null
+        }
+        if (speedMps >= 1.5 && bearing != null) {
+            smoothedBearing = lerpAngleDeg(smoothedBearing, bearing, 0.45)
+        } else if (smoothedBearing == 0.0 && fallbackBearing != null) {
+            smoothedBearing = fallbackBearing
+        }
+        val effectiveBearing = if (isNavigating) smoothedBearing else 0.0
+        val speedKph = speedMps * 3.6
+        val targetZoom = if (isNavigating) {
+            when {
+                speedKph > 80.0 -> 15.0
+                speedKph > 45.0 -> 16.0
+                speedKph > 15.0 -> 16.7
+                else -> 17.2
+            }
+        } else {
+            15.0
+        }
+        // In 3D driving mode, shift target slightly ahead so the car puck sits in the lower third of the screen
+        val lookAheadM = if (isNavigating && is3dTilt) {
+            when {
+                speedKph > 80.0 -> 110.0
+                speedKph > 45.0 -> 75.0
+                else -> 45.0
+            }
+        } else {
+            0.0
+        }
+        val targetLatLng = offsetLatLon(lat, lon, effectiveBearing, lookAheadM)
         mapView.getMapAsync { map ->
             val pos = CameraPosition.Builder()
-                .target(LatLng(lat, lon))
-                .zoom(if (route != null) 16.0 else 15.0)
-                .tilt(if (is3dTilt) 50.0 else 0.0)
-                .bearing(bearing ?: 0.0)
+                .target(targetLatLng)
+                .zoom(targetZoom)
+                .tilt(if (is3dTilt && isNavigating) 52.0 else if (is3dTilt) 45.0 else 0.0)
+                .bearing(effectiveBearing)
                 .build()
-            map.animateCamera(CameraUpdateFactory.newCameraPosition(pos), 600)
+            map.easeCamera(CameraUpdateFactory.newCameraPosition(pos), 750)
         }
     }
 
@@ -1065,33 +1451,24 @@ private fun MalaysiaOsmMapView(
                 style.getSourceAs<GeoJsonSource>(sourceId)?.setGeoJson("""{"type":"FeatureCollection","features":[]}""")
             }
 
-            // Directional Car / Arrow Puck
+            // True 3D Extruded Car Model (FillExtrusionLayer)
             val heading = bearing ?: route?.geometry?.let { g ->
                 if (g.size >= 2) bearingBetween(g[0].latitude, g[0].longitude, g[1].latitude, g[1].longitude) else 0.0
             } ?: 0.0
-            val gpsSourceId = "ka2-gps-source"
-            val gpsLayerId = "ka2-gps-layer"
-            val puckImageId = "ka2-car-puck"
-            if (style.getImage(puckImageId) == null) {
-                style.addImage(puckImageId, createCarArrowBitmap())
-            }
-            val gpsGeoJson = """{"type":"Feature","geometry":{"type":"Point","coordinates":[$lon,$lat]}}"""
-            val existingGps = style.getSourceAs<GeoJsonSource>(gpsSourceId)
-            if (existingGps != null) {
-                existingGps.setGeoJson(gpsGeoJson)
-                (style.getLayer(gpsLayerId) as? SymbolLayer)?.setProperties(
-                    PropertyFactory.iconRotate(heading.toFloat())
-                )
+            val carSourceId = "ka2-car-3d-source"
+            val carLayerId = "ka2-car-3d-layer"
+            val carGeoJson = build3dCarGeoJson(lat, lon, heading, map.cameraPosition.zoom)
+            val existingCar = style.getSourceAs<GeoJsonSource>(carSourceId)
+            if (existingCar != null) {
+                existingCar.setGeoJson(carGeoJson)
             } else {
-                style.addSource(GeoJsonSource(gpsSourceId, gpsGeoJson))
+                style.addSource(GeoJsonSource(carSourceId, carGeoJson))
                 style.addLayer(
-                    SymbolLayer(gpsLayerId, gpsSourceId).withProperties(
-                        PropertyFactory.iconImage(puckImageId),
-                        PropertyFactory.iconSize(0.65f),
-                        PropertyFactory.iconRotate(heading.toFloat()),
-                        PropertyFactory.iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_MAP),
-                        PropertyFactory.iconAllowOverlap(true),
-                        PropertyFactory.iconIgnorePlacement(true),
+                    FillExtrusionLayer(carLayerId, carSourceId).withProperties(
+                        PropertyFactory.fillExtrusionColor(Expression.get("color")),
+                        PropertyFactory.fillExtrusionBase(Expression.get("base")),
+                        PropertyFactory.fillExtrusionHeight(Expression.get("height")),
+                        PropertyFactory.fillExtrusionOpacity(0.96f),
                     )
                 )
             }

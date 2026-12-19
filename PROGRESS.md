@@ -70,6 +70,11 @@
   - **Logs Tab & Drive Trip Recorder (`DriveLogStore.kt`, `LogsScreen.kt`, `MainActivity.kt`, `KommuCompanionApp.kt`):**
     - Added automatic local drive trip recording combining KA2 `CHANNEL_VISUALISATION` (`enabled`, `vEgoKph`, `carName`) and phone GPS (`NavForegroundService.gpsState`), persisted to `filesDir/drive_logs.json`.
     - Added the **Logs** tab with a MapLibre dark map showing cyan (manual) vs purple (KommuAssist engaged) route traces, trip selector, and **Assisted by KommuAssist** distance/duration percentage breakdown.
+  - **Navigation Route Chooser & Car-Following Camera (`MalaysiaOsmClient.kt`, `NavCoordinator.kt`, `NavigationScreen.kt`):**
+    - Updated OSRM query to `&alternatives=3` with perpendicular via-waypoint fallback to discover up to 3 distinct corridors (`Fastest`, `Route 2`, `Route 3`), plus instant 0 ms offline toll analysis (`TollSummary`: contiguous tolled expressway segments, `E1`–`E39` highway refs, tolled km, and Class 1 RM estimate) — removing blocking Overpass calls that timed out.
+    - Upgraded map car puck (`createCarArrowBitmap`) to a 3D-shaded `160×160` top-down car sprite with radial ground shadow, specular curved windshield, beveled roof, and headlight glow cones.
+    - Added `isRoutePreview` state in `NavCoordinator` (`startNavigation()`) with a pre-drive Route Preview card (top-down `LatLngBounds` overview, duration/distance/delta + toll badges, and **Start Navigation** button) plus an in-drive **Routes** button in the bottom trip bar opening a `ModalBottomSheet` to switch routes mid-trip.
+    - Implemented continuous Google Maps-style car-following camera in `MalaysiaOsmMapView` (`easeCamera`, `isFollowingGps` with `REASON_API_GESTURE` free-pan detection and highlighted Recenter FAB, low-speed bearing jitter guard `< 1.5 m/s` + shortest-angle smoothing, speed-based auto-zoom, and 3D lower-third look-ahead framing).
   - Built `app-debug.apk` (`BUILD SUCCESSFUL`), installed via ADB on Nothing Phone (2a), and launched `MainActivity`.
 - **Known Issues / Notes:**
   - Gradle requires `BypassSandbox: true` when run from agent terminal due to `~/.gradle` native lock/cache access.
