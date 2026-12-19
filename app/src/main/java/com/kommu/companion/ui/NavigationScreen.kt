@@ -76,6 +76,16 @@ fun NavigationScreen(navCoordinator: NavCoordinator) {
     var recenterTrigger by remember { mutableIntStateOf(0) }
     var isFollowingGps by remember { mutableStateOf(true) }
     var is3dTilt by remember { mutableStateOf(true) }
+    val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences("kommu_nav", android.content.Context.MODE_PRIVATE) }
+    // User-tuned zoom per speed zone (0=<15, 1=15-45, 2=45-80, 3=>80 km/h); defaults match the auto-zoom table
+    var zoneZooms by remember {
+        mutableStateOf(
+            listOf(17.2, 16.7, 16.0, 15.0).mapIndexed { i, d ->
+                prefs.getFloat("zoom_zone_$i", d.toFloat()).toDouble()
+            }
+        )
+    }
     var showNavOptions by remember { mutableStateOf(false) }
     var showRouteChooserSheet by remember { mutableStateOf(false) }
     var showFavoritesDialog by remember { mutableStateOf(false) }
@@ -122,9 +132,11 @@ fun NavigationScreen(navCoordinator: NavCoordinator) {
             allRoutes = navState.alternativeRoutes,
             isNavigating = navState.activeRoute != null,
             isRoutePreview = navState.isRoutePreview,
+            simulating = navState.simulating,
             isFollowingGps = isFollowingGps,
             recenterTrigger = recenterTrigger,
             is3dTilt = is3dTilt,
+            zoneZooms = zoneZooms,
             darkMapMode = darkMapMode,
             satelliteMode = satelliteMode,
             pendingPin = pendingPin,
@@ -522,6 +534,40 @@ fun NavigationScreen(navCoordinator: NavCoordinator) {
             verticalArrangement = Arrangement.spacedBy(8.dp),
             horizontalAlignment = Alignment.End,
         ) {
+            if (navState.activeRoute != null) {
+                SmallFloatingActionButton(
+                    onClick = { navCoordinator.cycleSimSpeed() },
+                    containerColor = Color(0xEE141821),
+                    contentColor = if (navState.simSpeedMult > 1) Color(0xFFFBBF24) else Color.White,
+                ) {
+                    Text("${navState.simSpeedMult}x", fontWeight = FontWeight.Bold)
+                }
+                SmallFloatingActionButton(
+                    onClick = { navCoordinator.toggleSimulation() },
+                    containerColor = if (navState.simulating) Color(0xFF22C55E) else Color(0xEE141821),
+                    contentColor = if (navState.simulating) Color(0xFF0B1320) else Color.White,
+                ) {
+                    Text(if (navState.simulating) "Stop" else "Sim", fontWeight = FontWeight.Bold)
+                }
+            }
+            listOf(0.5 to "+", -0.5 to "−").forEach { (delta, label) ->
+                SmallFloatingActionButton(
+                    onClick = {
+                        val zone = speedZone(gps.speedMps * 3.6)
+                        val next = zoneZooms.toMutableList().also {
+                            it[zone] = (it[zone] + delta).coerceIn(12.0, 19.0)
+                        }
+                        zoneZooms = next
+                        prefs.edit().putFloat("zoom_zone_$zone", next[zone].toFloat()).apply()
+                        isFollowingGps = true
+                        recenterTrigger++
+                    },
+                    containerColor = Color(0xEE141821),
+                    contentColor = Color.White,
+                ) {
+                    Text(label, fontWeight = FontWeight.Bold)
+                }
+            }
             SmallFloatingActionButton(
                 onClick = {
                     is3dTilt = !is3dTilt
@@ -787,24 +833,6 @@ fun NavigationScreen(navCoordinator: NavCoordinator) {
                     }
                 }
                 }
-            }
-        } else if (!navState.isRoutePreview) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .padding(start = 12.dp, bottom = 30.dp)
-                    .background(Color(0xCC141821), RoundedCornerShape(10.dp))
-                    .padding(horizontal = 10.dp, vertical = 6.dp)
-            ) {
-                Text(
-                    text = if (gps.hasFix) {
-                        "GPS: %.5f, %.5f • %s".format(gps.latitude, gps.longitude, navState.statusText)
-                    } else {
-                        "Waiting for phone GPS • ${navState.statusText}"
-                    },
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Color(0xFFD1D5DB),
-                )
             }
         }
     }
@@ -1087,8 +1115,11 @@ private fun build3dCarGeoJson(
     headingDeg: Double,
     zoom: Double,
 ): String {
-    // Scale car footprint cleanly by zoom so it's always wider than the road line
-    val scale = Math.pow(2.0, (16.2 - zoom).coerceIn(-1.2, 4.0))
+    // Constant calibrated on device: metres-per-pixel at `zoom`, times ~6x because the follow camera
+    // magnifies geometry near the bottom of the screen. 12 -> ~70 px wide while driving.
+    // Clamp matches the user zoom range (12..19) so the car keeps a constant screen width instead of
+    // growing huge when zoomed all the way in (e.g. tuned 18.5 at 0 km/h).
+    val scale = 12.0 * Math.pow(2.0, (16.2 - zoom).coerceIn(-3.0, 4.0))
     val cosLat = kotlin.math.cos(Math.toRadians(lat)).coerceAtLeast(0.2)
     val rad = Math.toRadians(headingDeg)
     val sinH = kotlin.math.sin(rad)
@@ -1120,19 +1151,20 @@ private fun build3dCarGeoJson(
         return """{"type":"Feature","properties":{"base":$base,"height":$height,"color":"$color"},"geometry":{"type":"Polygon","coordinates":[[$ring]]}}"""
     }
 
+    // Slightly oversize car (2.8 m wide x 6.0 m long x 2.0 m tall)
     val features = listOf(
         // Main 3D chassis
-        localRect(-4.6, 4.6, -9.2, 9.2, 0.0, 4.2 * scale, "#1E293B"),
+        localRect(-1.4, 1.4, -3.0, 3.0, 0.0, 1.2 * scale, "#1E293B"),
         // Tinted cabin / windshield block
-        localRect(-3.6, 3.6, -4.4, 5.2, 4.2 * scale, 7.6 * scale, "#38BDF8"),
+        localRect(-1.12, 1.12, -1.5, 1.8, 1.2 * scale, 1.8 * scale, "#38BDF8"),
         // Kommu emerald roof cap
-        localRect(-3.3, 3.3, -3.2, 3.6, 7.6 * scale, 8.4 * scale, "#22C55E"),
+        localRect(-1.04, 1.04, -1.1, 1.25, 1.8 * scale, 2.0 * scale, "#22C55E"),
         // Front headlights
-        localRect(-3.8, -1.6, 8.4, 9.5, 1.5 * scale, 3.6 * scale, "#FEF08A"),
-        localRect(1.6, 3.8, 8.4, 9.5, 1.5 * scale, 3.6 * scale, "#FEF08A"),
+        localRect(-1.2, -0.56, 2.72, 3.06, 0.5 * scale, 1.0 * scale, "#FEF08A"),
+        localRect(0.56, 1.2, 2.72, 3.06, 0.5 * scale, 1.0 * scale, "#FEF08A"),
         // Rear taillights
-        localRect(-3.8, -1.6, -9.5, -8.4, 1.5 * scale, 3.6 * scale, "#EF4444"),
-        localRect(1.6, 3.8, -9.5, -8.4, 1.5 * scale, 3.6 * scale, "#EF4444"),
+        localRect(-1.2, -0.56, -3.06, -2.72, 0.5 * scale, 1.0 * scale, "#EF4444"),
+        localRect(0.56, 1.2, -3.06, -2.72, 0.5 * scale, 1.0 * scale, "#EF4444"),
     ).joinToString(",")
 
     return """{"type":"FeatureCollection","features":[$features]}"""
@@ -1146,6 +1178,14 @@ private fun bearingBetween(lat1: Double, lon1: Double, lat2: Double, lon2: Doubl
     val x = kotlin.math.cos(phi1) * kotlin.math.sin(phi2) -
         kotlin.math.sin(phi1) * kotlin.math.cos(phi2) * kotlin.math.cos(dLon)
     return (Math.toDegrees(kotlin.math.atan2(y, x)) + 360.0) % 360.0
+}
+
+// Speed zones matching the nav auto-zoom: 0=<15, 1=15-45, 2=45-80, 3=>80 km/h
+private fun speedZone(speedKph: Double): Int = when {
+    speedKph > 80.0 -> 3
+    speedKph > 45.0 -> 2
+    speedKph > 15.0 -> 1
+    else -> 0
 }
 
 private fun offsetLatLon(lat: Double, lon: Double, bearingDeg: Double, distanceM: Double): LatLng {
@@ -1343,9 +1383,11 @@ private fun MalaysiaOsmMapView(
     allRoutes: List<OsmRoute>,
     isNavigating: Boolean,
     isRoutePreview: Boolean,
+    simulating: Boolean,
     isFollowingGps: Boolean,
     recenterTrigger: Int,
     is3dTilt: Boolean,
+    zoneZooms: List<Double>,
     darkMapMode: Boolean,
     satelliteMode: Boolean,
     pendingPin: com.kommu.companion.nav.PlaceResult?,
@@ -1359,6 +1401,7 @@ private fun MalaysiaOsmMapView(
     val currentOnTargetChanged by rememberUpdatedState(onCameraTargetChanged)
     val currentOnUserPanMap by rememberUpdatedState(onUserPanMap)
     var smoothedBearing by remember { mutableDoubleStateOf(bearing ?: 0.0) }
+    var followZoom by remember { mutableDoubleStateOf(0.0) }
     val styleBuilder = remember(darkMapMode, satelliteMode) {
         if (satelliteMode) {
             val satJson = """
@@ -1459,7 +1502,7 @@ private fun MalaysiaOsmMapView(
     }
 
     // Continuous Google Maps-style car-following camera (with low-speed bearing guard, auto-zoom & look-ahead)
-    LaunchedEffect(lat, lon, bearing, speedMps, isFollowingGps, isNavigating, isRoutePreview, is3dTilt, recenterTrigger) {
+    LaunchedEffect(lat, lon, bearing, speedMps, isFollowingGps, isNavigating, isRoutePreview, is3dTilt, recenterTrigger, simulating, zoneZooms) {
         if (!isFollowingGps || isRoutePreview || pendingPin != null) return@LaunchedEffect
         val fallbackBearing = route?.geometry?.let { g ->
             if (g.size >= 2) bearingBetween(g[0].latitude, g[0].longitude, g[1].latitude, g[1].longitude) else null
@@ -1471,39 +1514,34 @@ private fun MalaysiaOsmMapView(
         }
         val effectiveBearing = if (isNavigating) smoothedBearing else 0.0
         val speedKph = speedMps * 3.6
-        val targetZoom = if (isNavigating) {
-            when {
-                speedKph > 80.0 -> 15.0
-                speedKph > 45.0 -> 16.0
-                speedKph > 15.0 -> 16.7
-                else -> 17.2
-            }
-        } else {
-            15.0
-        }
-        // In 3D driving mode, shift target slightly ahead so the car puck sits in the lower third of the screen
-        val lookAheadM = if (isNavigating && is3dTilt) {
-            when {
-                speedKph > 80.0 -> 110.0
-                speedKph > 45.0 -> 75.0
-                else -> 45.0
-            }
-        } else {
-            0.0
-        }
+        val targetZoom = if (isNavigating) zoneZooms[speedZone(speedKph)] else 15.0
+        // In 3D driving mode, shift target slightly ahead so the car puck sits in the lower third of the screen.
+        // Scale by zoom (45 m at the z16.7 reference) so the car keeps the same screen height in every
+        // speed zone and with any user zoom tuning — otherwise low-speed close zoom pushes it too low.
+        val lookAheadM = if (isNavigating && is3dTilt) 45.0 * Math.pow(2.0, 16.7 - targetZoom) else 0.0
+        followZoom = targetZoom
         val targetLatLng = offsetLatLon(lat, lon, effectiveBearing, lookAheadM)
+        // Top padding pushes the camera view centre down so the car sits in the lower third
+        val topPadPx = mapView.height * 0.52
         mapView.getMapAsync { map ->
             val pos = CameraPosition.Builder()
                 .target(targetLatLng)
                 .zoom(targetZoom)
-                .tilt(if (is3dTilt && isNavigating) 52.0 else if (is3dTilt) 45.0 else 0.0)
+                .tilt(if (is3dTilt && isNavigating) 60.0 else if (is3dTilt) 45.0 else 0.0)
                 .bearing(effectiveBearing)
+                .padding(0.0, topPadPx, 0.0, 0.0)
                 .build()
-            map.easeCamera(CameraUpdateFactory.newCameraPosition(pos), 750)
+            if (simulating) {
+                // Instant snap at 10 Hz keeps the car locked to the camera target (ease lags behind)
+                map.moveCamera(CameraUpdateFactory.newCameraPosition(pos))
+            } else {
+                map.easeCamera(CameraUpdateFactory.newCameraPosition(pos), 750)
+            }
         }
     }
 
-    LaunchedEffect(route, allRoutes, lat, lon) {
+    // Route lines: only re-serialised when the route set changes, not on every GPS tick
+    LaunchedEffect(route, allRoutes) {
         mapView.getMapAsync { map ->
             val style = map.style ?: return@getMapAsync
 
@@ -1555,28 +1593,35 @@ private fun MalaysiaOsmMapView(
             } else {
                 style.getSourceAs<GeoJsonSource>(sourceId)?.setGeoJson("""{"type":"FeatureCollection","features":[]}""")
             }
+        }
+    }
 
-            // True 3D Extruded Car Model (FillExtrusionLayer)
+    // True 3D Extruded Car Model (FillExtrusionLayer)
+    LaunchedEffect(route, lat, lon, followZoom, isFollowingGps, isNavigating) {
+        mapView.getMapAsync { map ->
+            val style = map.style ?: return@getMapAsync
             val heading = bearing ?: route?.geometry?.let { g ->
                 if (g.size >= 2) bearingBetween(g[0].latitude, g[0].longitude, g[1].latitude, g[1].longitude) else 0.0
             } ?: 0.0
             val carSourceId = "ka2-car-3d-source"
             val carLayerId = "ka2-car-3d-layer"
-            val carGeoJson = build3dCarGeoJson(lat, lon, heading, map.cameraPosition.zoom)
-            val existingCar = style.getSourceAs<GeoJsonSource>(carSourceId)
-            if (existingCar != null) {
-                existingCar.setGeoJson(carGeoJson)
-            } else {
-                style.addSource(GeoJsonSource(carSourceId, carGeoJson))
-                style.addLayer(
-                    FillExtrusionLayer(carLayerId, carSourceId).withProperties(
-                        PropertyFactory.fillExtrusionColor(Expression.get("color")),
-                        PropertyFactory.fillExtrusionBase(Expression.get("base")),
-                        PropertyFactory.fillExtrusionHeight(Expression.get("height")),
-                        PropertyFactory.fillExtrusionOpacity(0.96f),
-                    )
-                )
+            val carZoom = if (isFollowingGps && isNavigating && followZoom > 0.0) followZoom else map.cameraPosition.zoom
+            val carGeoJson = build3dCarGeoJson(lat, lon, heading, carZoom)
+            // Rebuild layer/source: setGeoJson on the live source does not repaint while the camera
+            // is animating (the car stays at its first position until some other style change).
+            style.getSourceAs<GeoJsonSource>(carSourceId)?.let { old ->
+                style.removeLayer(carLayerId)
+                style.removeSource(old)
             }
+            style.addSource(GeoJsonSource(carSourceId, carGeoJson))
+            style.addLayer(
+                FillExtrusionLayer(carLayerId, carSourceId).withProperties(
+                    PropertyFactory.fillExtrusionColor(Expression.get("color")),
+                    PropertyFactory.fillExtrusionBase(Expression.get("base")),
+                    PropertyFactory.fillExtrusionHeight(Expression.get("height")),
+                    PropertyFactory.fillExtrusionOpacity(0.96f),
+                )
+            )
         }
     }
 

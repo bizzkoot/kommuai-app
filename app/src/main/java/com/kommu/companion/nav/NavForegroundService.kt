@@ -37,6 +37,21 @@ class NavForegroundService : Service() {
 
         private val _gpsState = MutableStateFlow(PhoneGpsState())
         val gpsState: StateFlow<PhoneGpsState> = _gpsState.asStateFlow()
+
+        /** Navigation simulation owns the GPS stream; real fixes are ignored until it stops. */
+        @Volatile private var simulating = false
+        fun setSimulating(on: Boolean) { simulating = on }
+
+        fun publishSimulatedLocation(lat: Double, lon: Double, bearing: Double?, speedMps: Double) {
+            _gpsState.value = PhoneGpsState(
+                latitude = lat,
+                longitude = lon,
+                bearing = bearing,
+                speedMps = speedMps,
+                accuracyM = 5.0,
+                hasFix = true,
+            )
+        }
     }
 
     private lateinit var fusedClient: FusedLocationProviderClient
@@ -65,6 +80,7 @@ class NavForegroundService : Service() {
     }
 
     private fun onLocationUpdate(loc: Location) {
+        if (simulating) return
         val bearing = if (loc.hasBearing()) loc.bearing.toDouble() else null
         val speed = if (loc.hasSpeed()) loc.speed.toDouble() else 0.0
         val accuracy = if (loc.hasAccuracy()) loc.accuracy.toDouble() else 8.0

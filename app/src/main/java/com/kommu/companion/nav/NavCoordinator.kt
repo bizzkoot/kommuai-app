@@ -34,6 +34,8 @@ data class NavUiState(
     val avoidHighways: Boolean = false,
     val savedPlaces: SavedPlacesState = SavedPlacesState(),
     val statusText: String = "Search a Malaysian destination",
+    val simulating: Boolean = false,
+    val simSpeedMult: Int = 5,
 )
 
 /** Google-style guidance distance: 1.7 km, 350 m, 60 m. */
@@ -241,6 +243,7 @@ class NavCoordinator(
     }
 
     fun startNavigation() {
+        stopSimulation()
         val state = _uiState.value
         val route = state.alternativeRoutes.getOrNull(state.selectedRouteIndex) ?: return
         val place = state.selectedDestination
@@ -409,6 +412,7 @@ class NavCoordinator(
                 statusText = "Navigation cleared",
             )
         }
+        stopSimulation()
         lastHandledRequestId = ""
         routeCum = DoubleArray(0)
         stepCum = DoubleArray(0)
@@ -416,6 +420,79 @@ class NavCoordinator(
         arrivalAnnounced = false
         offRouteSinceMs = 0L
         ka2Repo.navClearStops()
+    }
+
+    // --- Navigation simulation ---
+
+    private var simJob: Job? = null
+    private var simCum = 0.0
+
+    private companion object {
+        const val SIM_SUBSTEPS = 10
+        const val SIM_STEP_SECONDS = 1.0 / SIM_SUBSTEPS
+    }
+
+    /** Walks the active route at real route speed, feeding the same path as real GPS. */
+    fun toggleSimulation() {
+        if (_uiState.value.simulating) {
+            stopSimulation()
+            return
+        }
+        val route = _uiState.value.activeRoute ?: return
+        if (route.geometry.size < 2 || routeCum.size != route.geometry.size) return
+        simCum = lastProgressM.coerceIn(0.0, routeCum.last())
+        NavForegroundService.setSimulating(true)
+        _uiState.update { it.copy(simulating = true) }
+        simJob = scope.launch {
+            val baseSpeed = (route.distanceM / route.durationSec.coerceAtLeast(1.0)).coerceIn(3.0, 40.0)
+            var sub = 0
+            while (isActive) {
+                val speed = baseSpeed * _uiState.value.simSpeedMult
+                // 10 Hz sub-steps so the map car/camera glide instead of jumping a car length per tick
+                simCum = (simCum + speed * SIM_STEP_SECONDS).coerceAtMost(routeCum.last())
+                val (lat, lon) = pointOnRoute(route, simCum)
+                val bearing = bearingOnRoute(route, simCum)
+                // Publish the real route speed (not the sim time multiplier) so zoom, look-ahead and
+                // speed display in Sim match what real driving at that speed looks like.
+                NavForegroundService.publishSimulatedLocation(lat, lon, bearing, baseSpeed)
+                val arrived = simCum >= routeCum.last()
+                if (sub % SIM_SUBSTEPS == 0 || arrived) {
+                    onPhoneLocation(lat, lon, bearing, if (arrived) 0.0 else baseSpeed, 5.0)
+                }
+                if (arrived) {
+                    stopSimulation()
+                    return@launch
+                }
+                sub++
+                delay((SIM_STEP_SECONDS * 1000).toLong())
+            }
+        }
+    }
+
+    fun stopSimulation() {
+        simJob?.cancel()
+        simJob = null
+        NavForegroundService.setSimulating(false)
+        _uiState.update { it.copy(simulating = false) }
+    }
+
+    /** +5x per tap, wrapping back to 5x past 60x (1 s ticks: 60x ≈ 940 m per tick, beyond that the
+     *  step-by-step guidance jumps too far to be meaningful). */
+    fun cycleSimSpeed() {
+        val next = _uiState.value.simSpeedMult + 5
+        _uiState.update { it.copy(simSpeedMult = if (next > 60) 5 else next) }
+    }
+
+    private fun bearingOnRoute(route: OsmRoute, cum: Double): Double {
+        val a = pointOnRoute(route, cum)
+        val b = pointOnRoute(route, (cum + 8.0).coerceAtMost(routeCum.last()))
+        val dLon = Math.toRadians(b.second - a.second)
+        val lat1 = Math.toRadians(a.first)
+        val lat2 = Math.toRadians(b.first)
+        val y = kotlin.math.sin(dLon) * kotlin.math.cos(lat2)
+        val x = kotlin.math.cos(lat1) * kotlin.math.sin(lat2) -
+            kotlin.math.sin(lat1) * kotlin.math.cos(lat2) * kotlin.math.cos(dLon)
+        return (Math.toDegrees(kotlin.math.atan2(y, x)) + 360.0) % 360.0
     }
 
     fun toggleMute() {
