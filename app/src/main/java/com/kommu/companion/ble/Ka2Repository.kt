@@ -44,6 +44,8 @@ data class Ka2DeviceState(
     val githubUsername: String = "",
     val gsmApn: String = "",
     val drivePathOffset: String = "",
+    val cornerLookahead: String = "",
+    val dngaSteerDeltaUp: String = "",
     val featuresPackage: String = "",
     val supportTunnelOutput: String = "",
 )
@@ -553,6 +555,8 @@ class Ka2Repository(val ble: Ka2BleManager) {
             githubUsername = (m["GithubUsername"] as? String) ?: prev.githubUsername,
             gsmApn = (m["GsmApn"] as? String) ?: prev.gsmApn,
             drivePathOffset = (m["DrivePathOffset"] as? String) ?: prev.drivePathOffset,
+            cornerLookahead = (m["CornerLookahead"] as? String) ?: prev.cornerLookahead,
+            dngaSteerDeltaUp = (m["DngaSteerDeltaUp"] as? String) ?: prev.dngaSteerDeltaUp,
             featuresPackage = (m["FeaturesPackage"] as? String) ?: prev.featuresPackage,
             supportTunnelOutput = (m["supportTunnelOutput"] as? String) ?: prev.supportTunnelOutput,
         )

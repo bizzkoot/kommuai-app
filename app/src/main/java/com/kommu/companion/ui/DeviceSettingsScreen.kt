@@ -582,7 +582,93 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
                         ) { Text("Center (0.0)") }
                         Text("Right (+0.25m)", style = MaterialTheme.typography.labelSmall, color = Color(0xFF9CA3AF))
                     }
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        text = "Corner Lookahead (earlier turn-in)",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color(0xFFF3F4F6),
+                    )
+                    Text(
+                        text = "Samples the model's planned yaw slightly further ahead so steering starts turning earlier before a corner. Restart KA2 service to apply.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color(0xFF9CA3AF),
+                    )
                     Spacer(Modifier.height(6.dp))
+                    val lookaheadVal = dev.cornerLookahead.ifBlank { "0.0" }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        listOf("0.0" to "0.00s Stock", "0.10" to "+0.10s", "0.20" to "+0.20s").forEach { (valStr, label) ->
+                            val selected = (lookaheadVal.toDoubleOrNull() ?: 0.0) == (valStr.toDoubleOrNull() ?: 0.0)
+                            if (selected) {
+                                Button(
+                                    onClick = { repo.saveConfig(mapOf("CornerLookahead" to valStr)) },
+                                    enabled = isConnected,
+                                    modifier = Modifier.weight(1f),
+                                ) { Text(label, maxLines = 1, style = MaterialTheme.typography.labelSmall) }
+                            } else {
+                                OutlinedButton(
+                                    onClick = { repo.saveConfig(mapOf("CornerLookahead" to valStr)) },
+                                    enabled = isConnected,
+                                    modifier = Modifier.weight(1f),
+                                ) { Text(label, maxLines = 1, style = MaterialTheme.typography.labelSmall) }
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Surface(
+                        color = Color(0xFF422006).copy(alpha = 0.55f),
+                        shape = RoundedCornerShape(10.dp),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFFACC15)),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(modifier = Modifier.padding(10.dp)) {
+                            Text(
+                                text = "⚠ EXPERIMENTAL: DNGA Steering Ramp Rate (STEER_DELTA_UP)",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFFFACC15),
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = "Increases how fast EPS steering torque ramps up (3 = 150/s Stock, 4 = 200/s, 5 = 250/s). Can reduce outer-lane drift, but higher values may feel sharper or twitchier on straight highways. Not enforced by panda safety firmware — test carefully and keep at 3 if unsure. Restart KA2 service to apply.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(0xFFFEF08A),
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            val deltaUpVal = dev.dngaSteerDeltaUp.ifBlank { "3" }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                listOf("3" to "3 Stock", "4" to "4 Resp.", "5" to "5 Tight").forEach { (valStr, label) ->
+                                    val selected = (deltaUpVal.toDoubleOrNull()?.toInt() ?: 3) == valStr.toInt()
+                                    if (selected) {
+                                        Button(
+                                            onClick = { repo.saveConfig(mapOf("DngaSteerDeltaUp" to valStr)) },
+                                            enabled = isConnected,
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = Color(0xFFFACC15),
+                                                contentColor = Color(0xFF1F2937),
+                                            ),
+                                            modifier = Modifier.weight(1f),
+                                        ) { Text(label, maxLines = 1, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelSmall) }
+                                    } else {
+                                        OutlinedButton(
+                                            onClick = { repo.saveConfig(mapOf("DngaSteerDeltaUp" to valStr)) },
+                                            enabled = isConnected,
+                                            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFFACC15)),
+                                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFFEF08A)),
+                                            modifier = Modifier.weight(1f),
+                                        ) { Text(label, maxLines = 1, style = MaterialTheme.typography.labelSmall) }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
