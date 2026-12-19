@@ -27,6 +27,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kommu.companion.ble.*
@@ -50,40 +51,72 @@ fun DriveHudScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 10.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        // Top Header: Car + Engagement + BLE Chip
+        // Single-row compact Header: Status dot + Car + State + BLE Pill
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Column {
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                val stateColor = if (rawDrive.enabled) Color(0xFF4ADE80) else Color(0xFF9CA3AF)
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(stateColor),
+                )
                 Text(
                     text = dev.carName.ifBlank { "KA2 Drive Cockpit" },
-                    style = MaterialTheme.typography.titleMedium,
+                    style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
                 )
                 Text(
-                    text = if (rawDrive.enabled) "ENGAGED • ${rawDrive.state}" else "STANDBY • ${rawDrive.state.ifBlank { "offroad" }}",
-                    color = if (rawDrive.enabled) Color(0xFF4ADE80) else Color(0xFF9CA3AF),
-                    style = MaterialTheme.typography.labelMedium,
+                    text = if (rawDrive.enabled) "ENGAGED" else rawDrive.state.ifBlank { "STANDBY" }.uppercase(),
+                    color = stateColor,
+                    style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
                 )
             }
-            AssistChip(
+            Spacer(modifier = Modifier.width(8.dp))
+            Surface(
                 onClick = onGoConnect,
-                label = {
-                    Text(
-                        when (bleStatus) {
-                            BleConnectionStatus.CONNECTED -> "KA2 Connected"
-                            BleConnectionStatus.CONNECTING -> "Connecting..."
-                            else -> "Connect KA2"
-                        }
-                    )
-                },
-            )
+                shape = RoundedCornerShape(10.dp),
+                color = Color.Transparent,
+                border = androidx.compose.foundation.BorderStroke(
+                    1.dp,
+                    when (bleStatus) {
+                        BleConnectionStatus.CONNECTED -> Color(0xFF22C55E)
+                        BleConnectionStatus.CONNECTING -> Color(0xFF6B7280)
+                        else -> Color(0xFF4B5563)
+                    },
+                ),
+            ) {
+                Text(
+                    text = when (bleStatus) {
+                        BleConnectionStatus.CONNECTED -> "Connected"
+                        BleConnectionStatus.CONNECTING -> "Connecting..."
+                        else -> "Connect"
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Medium,
+                    color = when (bleStatus) {
+                        BleConnectionStatus.CONNECTED -> Color(0xFF4ADE80)
+                        else -> Color(0xFFE5E7EB)
+                    },
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                )
+            }
         }
 
         // Main Drive Visualisation Canvas with official-style centered HUD & green engaged border
@@ -103,103 +136,114 @@ fun DriveHudScreen(
                 modifier = Modifier.fillMaxSize(),
             )
 
-            // Centered Speed, MAX Cruise, Lead Indicator & Driver Monitoring Icons
-            Column(
+            // Compact Transparent Telemetry Overlay (Lead | Speed + MAX | DM)
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 14.dp, start = 16.dp, end = 16.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
+                    .align(Alignment.TopCenter)
+                    .padding(top = 8.dp, start = 10.dp, end = 10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text = "${smoothedDrive.vEgoKph.toInt()}",
-                    fontSize = 54.sp,
-                    lineHeight = 56.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White,
-                )
-                Text(
-                    text = "km/h",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = Color(0xFF9CA3AF),
-                )
-
-                Spacer(modifier = Modifier.height(6.dp))
-
+                // Left: Lead Car Follow Indicator
+                val hasLead = smoothedDrive.leadOne != null
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
                     verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier
+                        .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(10.dp))
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
                 ) {
-                    // Left: Lead Car Follow Indicator
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier.width(84.dp),
-                    ) {
-                        val hasLead = smoothedDrive.leadOne != null
-                        Icon(
-                            imageVector = Icons.Default.DirectionsCar,
-                            contentDescription = "Lead vehicle",
-                            tint = if (hasLead) Color(0xFF4ADE80) else Color(0xFF4B5563),
-                            modifier = Modifier.size(26.dp),
-                        )
-                        Text(
-                            text = smoothedDrive.leadOne?.let { "%.1f m".format(it.dRel) } ?: "No lead",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (hasLead) Color(0xFFD1FAE5) else Color(0xFF6B7280),
-                        )
-                    }
+                    Icon(
+                        imageVector = Icons.Default.DirectionsCar,
+                        contentDescription = "Lead vehicle",
+                        tint = if (hasLead) Color(0xFF4ADE80) else Color(0xFF6B7280),
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                        text = smoothedDrive.leadOne?.let { "%.1fm".format(it.dRel) } ?: "No lead",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (hasLead) Color(0xFFD1FAE5) else Color(0xFF9CA3AF),
+                        maxLines = 1,
+                    )
+                }
 
-                    // Center: MAX Cruise Set Speed
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                // Center: Compact Speed + MAX Cruise
+                Row(
+                    verticalAlignment = Alignment.Bottom,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier
+                        .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(12.dp))
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                ) {
+                    Text(
+                        text = "${smoothedDrive.vEgoKph.toInt()}",
+                        fontSize = 32.sp,
+                        lineHeight = 32.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                    )
+                    Column(horizontalAlignment = Alignment.Start) {
                         Text(
-                            text = "MAX",
+                            text = "km/h",
                             style = MaterialTheme.typography.labelSmall,
+                            fontSize = 10.sp,
                             color = Color(0xFF9CA3AF),
-                            fontWeight = FontWeight.SemiBold,
                         )
-                        Text(
-                            text = if (rawDrive.vCruiseKph > 0.5) "${rawDrive.vCruiseKph.toInt()}" else "--",
-                            fontSize = 24.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (rawDrive.enabled) Color(0xFF4ADE80) else Color(0xFF93C5FD),
-                        )
-                        if (rawDrive.experimentalMode) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
                             Text(
-                                text = "EXP",
+                                text = "MAX ${if (rawDrive.vCruiseKph > 0.5) "${rawDrive.vCruiseKph.toInt()}" else "--"}",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = Color(0xFFFDE68A),
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (rawDrive.enabled) Color(0xFF4ADE80) else Color(0xFF93C5FD),
                             )
+                            if (rawDrive.experimentalMode) {
+                                Text(
+                                    text = "EXP",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontSize = 10.sp,
+                                    color = Color(0xFFFDE68A),
+                                )
+                            }
                         }
                     }
+                }
 
-                    // Right: Driver Monitoring Indicator
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier.width(84.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Person,
-                            contentDescription = "Driver monitoring",
-                            tint = if (rawDrive.isDriverMonitoringActive) Color(0xFF4ADE80) else Color(0xFF4B5563),
-                            modifier = Modifier.size(26.dp),
-                        )
-                        Text(
-                            text = if (rawDrive.isDriverMonitoringActive) "DM Active" else "DM Idle",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (rawDrive.isDriverMonitoringActive) Color(0xFFD1FAE5) else Color(0xFF6B7280),
-                        )
-                    }
+                // Right: Driver Monitoring Indicator
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier
+                        .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(10.dp))
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Person,
+                        contentDescription = "Driver monitoring",
+                        tint = if (rawDrive.isDriverMonitoringActive) Color(0xFF4ADE80) else Color(0xFF6B7280),
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                        text = if (rawDrive.isDriverMonitoringActive) "DM On" else "DM Idle",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (rawDrive.isDriverMonitoringActive) Color(0xFFD1FAE5) else Color(0xFF9CA3AF),
+                        maxLines = 1,
+                    )
                 }
             }
 
-            // Translucent Turn-by-Turn Nav Overlay floating below the HUD header
+            // Translucent Turn-by-Turn Nav Overlay floating below the compact telemetry bar
             val activeRoute = navState.activeRoute
             val ka2Nav = rawDrive.nav
             if (activeRoute != null) {
                 Surface(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
-                        .padding(top = 148.dp, start = 14.dp, end = 14.dp)
+                        .padding(top = 60.dp, start = 14.dp, end = 14.dp)
                         .fillMaxWidth(),
                     shape = RoundedCornerShape(14.dp),
                     color = Color(0xAA0F3D2E),
@@ -239,7 +283,7 @@ fun DriveHudScreen(
                 Surface(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
-                        .padding(top = 148.dp, start = 14.dp, end = 14.dp)
+                        .padding(top = 60.dp, start = 14.dp, end = 14.dp)
                         .fillMaxWidth(),
                     shape = RoundedCornerShape(14.dp),
                     color = Color(0xAA172536),
@@ -487,26 +531,17 @@ private fun FilteredRoadCanvas(
     Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
-        val horizonY = h * 0.28f
+        val horizonY = h * 0.04f
         val xNear = 1.6
 
-        // Sky & Road background gradients
+        // Continuous sky-to-road background gradient (no hard seam at horizon)
         drawRect(
             brush = Brush.verticalGradient(
-                colors = listOf(Color(0xFF0A0F1A), Color(0xFF131B28)),
+                colors = listOf(Color(0xFF0A0F1A), Color(0xFF151F2E), Color(0xFF0F1520)),
                 startY = 0f,
-                endY = horizonY,
-            ),
-            size = Size(w, horizonY),
-        )
-        drawRect(
-            brush = Brush.verticalGradient(
-                colors = listOf(Color(0xFF182230), Color(0xFF0F1520)),
-                startY = horizonY,
                 endY = h,
             ),
-            topLeft = Offset(0f, horizonY),
-            size = Size(w, h - horizonY),
+            size = Size(w, h),
         )
 
         // Perspective projection: xNear maps to bottom of canvas (y = h), far x approaches horizonY
