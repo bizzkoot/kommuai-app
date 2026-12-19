@@ -178,3 +178,12 @@
 - **Car model size cap**: `build3dCarGeoJson` zoom-compensation clamp widened to `-3.0` (matches zoom 12–19 range) — a tuned 18.5 zone at 0 km/h no longer renders a giant car.
 - **Removed** the bottom GPS coordinate/status chip from the Nav screen (no value).
 - Verified on device (screenshot + on-phone check): framing, tilt, zoom tuning, sim/real parity and car size all confirmed good by user.
+
+### Session 12 — 2026-12-19 — Map Colour Themes (Night & Day Contrast Options)
+- **Added `MapColorTheme.kt` (`ui/MapColorTheme.kt`)** with 4 options (`Default`, `Balanced Slate`, `Cockpit Cyan`, `Warm OLED`) applied dynamically in-place onto both OpenFreeMap `dark` and `liberty` styles via MapLibre layer paint overrides (matched against live OpenFreeMap layer IDs).
+- **Updated `NavigationScreen.kt`:**
+  - Persists `dark_map_mode`, `satellite_mode`, `map_theme_dark`, and `map_theme_light` in `SharedPreferences("kommu_nav")`.
+  - Adds a 2×2 **Night Map Colour** / **Day Map Colour** `FilterChip` selector (with color swatch dots) inside the **Navigation Options** dialog whenever `!satelliteMode`.
+  - Tracks `styleRevision` incremented inside `setStyle` callbacks so `ka2-alt-routes-layer`, `ka2-route-layer`, and `ka2-car-3d-layer` reliably re-attach after any theme/style reload; instant in-place recolor when switching between enhanced themes.
+  - Added **Auto / Light / Dark** `MapAppearanceMode` selector replacing the single dark switch (`map_theme_mode` persisted in `kommu_nav`, migrating from `dark_map_mode`). `Auto` uses offline astronomical `computeSunSchedule(lat, lon)` (zenith 90.833°, UTC midnight wrap-around safe for MYT/UTC+8), re-checks every 60 s, and displays live `Night/Day now • Sunrise / Sunset`.
+- **Verified:** `gradle assembleDebug` succeeded; installed & launched on connected Android device via `adb`.

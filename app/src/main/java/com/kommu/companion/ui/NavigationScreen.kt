@@ -101,8 +101,41 @@ fun NavigationScreen(navCoordinator: NavCoordinator) {
     var pinPurpose by remember { mutableStateOf("navigate") } // "navigate" | "home" | "work" | "fav"
     var pendingSavedKind by remember { mutableStateOf<String?>(null) } // "home" | "work" | null
     var jumpToPinTrigger by remember { mutableIntStateOf(0) }
-    var darkMapMode by remember { mutableStateOf(false) }
-    var satelliteMode by remember { mutableStateOf(false) }
+    var mapAppearanceMode by remember {
+        val saved = prefs.getString("map_theme_mode", null)
+        val initial = if (saved != null) {
+            MapAppearanceMode.fromId(saved)
+        } else if (prefs.getBoolean("dark_map_mode", false)) {
+            MapAppearanceMode.DARK
+        } else {
+            MapAppearanceMode.LIGHT
+        }
+        mutableStateOf(initial)
+    }
+    var sunCheckMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(mapAppearanceMode) {
+        if (mapAppearanceMode != MapAppearanceMode.AUTO) return@LaunchedEffect
+        while (true) {
+            sunCheckMillis = System.currentTimeMillis()
+            kotlinx.coroutines.delay(60_000L)
+        }
+    }
+    val sunSchedule = remember(gps.latitude, gps.longitude, sunCheckMillis) {
+        computeSunSchedule(gps.latitude, gps.longitude, sunCheckMillis)
+    }
+    val darkMapMode = when (mapAppearanceMode) {
+        MapAppearanceMode.AUTO -> sunSchedule.isNight
+        MapAppearanceMode.LIGHT -> false
+        MapAppearanceMode.DARK -> true
+    }
+    var satelliteMode by remember { mutableStateOf(prefs.getBoolean("satellite_mode", false)) }
+    var darkColorTheme by remember {
+        mutableStateOf(MapColorTheme.fromId(prefs.getString("map_theme_dark", MapColorTheme.DEFAULT.id)))
+    }
+    var lightColorTheme by remember {
+        mutableStateOf(MapColorTheme.fromId(prefs.getString("map_theme_light", MapColorTheme.DEFAULT.id)))
+    }
+    val activeColorTheme = if (darkMapMode) darkColorTheme else lightColorTheme
 
     val voiceLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -142,6 +175,7 @@ fun NavigationScreen(navCoordinator: NavCoordinator) {
             zoneZooms = zoneZooms,
             darkMapMode = darkMapMode,
             satelliteMode = satelliteMode,
+            colorTheme = activeColorTheme,
             pendingPin = pendingPin,
             jumpToPinTrigger = jumpToPinTrigger,
             onUserPanMap = { isFollowingGps = false },
@@ -1033,13 +1067,111 @@ fun NavigationScreen(navCoordinator: NavCoordinator) {
                             onCheckedChange = { navCoordinator.setAvoidHighways(it, gps.latitude, gps.longitude) },
                         )
                     }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text("Dark Map Theme")
-                        Switch(checked = darkMapMode, onCheckedChange = { darkMapMode = it })
+                    if (!satelliteMode) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = "Map Mode",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = Color(0xFF9CA3AF),
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                MapAppearanceMode.entries.forEach { mode ->
+                                    FilterChip(
+                                        selected = mapAppearanceMode == mode,
+                                        onClick = {
+                                            mapAppearanceMode = mode
+                                            prefs.edit().putString("map_theme_mode", mode.id).apply()
+                                        },
+                                        label = {
+                                            Text(
+                                                mode.label,
+                                                maxLines = 1,
+                                                style = MaterialTheme.typography.labelSmall,
+                                            )
+                                        },
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                }
+                            }
+                            if (mapAppearanceMode == MapAppearanceMode.AUTO) {
+                                Text(
+                                    text = "${if (sunSchedule.isNight) "Night" else "Day"} now • Sunrise ${sunSchedule.sunriseLabel} / Sunset ${sunSchedule.sunsetLabel}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Color(0xFF9CA3AF),
+                                )
+                            }
+                        }
+                    }
+                    if (!satelliteMode) {
+                        Text(
+                            text = if (darkMapMode) "Night Map Colour" else "Day Map Colour",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Color(0xFF9CA3AF),
+                        )
+                        val themeOptions = MapColorTheme.entries
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            themeOptions.chunked(2).forEach { pair ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    pair.forEach { option ->
+                                        val selected = activeColorTheme == option
+                                        val swatch = when {
+                                            option == MapColorTheme.DEFAULT && darkMapMode -> Color(0xFF3A3A3A)
+                                            option == MapColorTheme.DEFAULT -> Color(0xFFD6DCE5)
+                                            option == MapColorTheme.BALANCED_SLATE && darkMapMode -> Color(0xFFB88A44)
+                                            option == MapColorTheme.BALANCED_SLATE -> Color(0xFFF4B942)
+                                            option == MapColorTheme.COCKPIT_CYAN && darkMapMode -> Color(0xFF73B3D9)
+                                            option == MapColorTheme.COCKPIT_CYAN -> Color(0xFF3898C9)
+                                            darkMapMode -> Color(0xFFD19847)
+                                            else -> Color(0xFFD98A3C)
+                                        }
+                                        FilterChip(
+                                            selected = selected,
+                                            onClick = {
+                                                if (darkMapMode) {
+                                                    darkColorTheme = option
+                                                    prefs.edit().putString("map_theme_dark", option.id).apply()
+                                                } else {
+                                                    lightColorTheme = option
+                                                    prefs.edit().putString("map_theme_light", option.id).apply()
+                                                }
+                                            },
+                                            leadingIcon = {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(10.dp)
+                                                        .background(swatch, RoundedCornerShape(50))
+                                                )
+                                            },
+                                            label = {
+                                                Text(
+                                                    option.label,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                )
+                                            },
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Text("Satellite / Aerial View")
-                        Switch(checked = satelliteMode, onCheckedChange = { satelliteMode = it })
+                        Switch(
+                            checked = satelliteMode,
+                            onCheckedChange = {
+                                satelliteMode = it
+                                prefs.edit().putBoolean("satellite_mode", it).apply()
+                            },
+                        )
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Text("Bahasa Melayu Voice (TTS)")
@@ -1448,6 +1580,7 @@ private fun MalaysiaOsmMapView(
     zoneZooms: List<Double>,
     darkMapMode: Boolean,
     satelliteMode: Boolean,
+    colorTheme: MapColorTheme,
     pendingPin: com.kommu.companion.nav.PlaceResult?,
     jumpToPinTrigger: Int,
     onUserPanMap: () -> Unit,
@@ -1460,6 +1593,9 @@ private fun MalaysiaOsmMapView(
     val currentOnUserPanMap by rememberUpdatedState(onUserPanMap)
     var smoothedBearing by remember { mutableDoubleStateOf(bearing ?: 0.0) }
     var followZoom by remember { mutableDoubleStateOf(0.0) }
+    var styleRevision by remember { mutableIntStateOf(0) }
+    var isFirstStyleLoad by remember { mutableStateOf(true) }
+    val currentColorTheme by rememberUpdatedState(colorTheme)
     val styleBuilder = remember(darkMapMode, satelliteMode) {
         if (satelliteMode) {
             val satJson = """
@@ -1492,7 +1628,11 @@ private fun MalaysiaOsmMapView(
         MapView(context).apply {
             onCreate(null)
             getMapAsync { map ->
-                map.setStyle(styleBuilder) {
+                map.setStyle(styleBuilder) { loadedStyle ->
+                    if (!satelliteMode) {
+                        applyMapColorTheme(loadedStyle, darkMapMode, currentColorTheme)
+                    }
+                    styleRevision++
                     map.cameraPosition = CameraPosition.Builder()
                         .target(LatLng(lat, lon))
                         .zoom(15.0)
@@ -1522,8 +1662,31 @@ private fun MalaysiaOsmMapView(
     }
 
     LaunchedEffect(darkMapMode, satelliteMode) {
+        if (isFirstStyleLoad) {
+            isFirstStyleLoad = false
+            return@LaunchedEffect
+        }
         mapView.getMapAsync { map ->
-            map.setStyle(styleBuilder)
+            map.setStyle(styleBuilder) { loadedStyle ->
+                if (!satelliteMode) {
+                    applyMapColorTheme(loadedStyle, darkMapMode, currentColorTheme)
+                }
+                styleRevision++
+            }
+        }
+    }
+
+    LaunchedEffect(colorTheme) {
+        if (satelliteMode) return@LaunchedEffect
+        mapView.getMapAsync { map ->
+            val loadedStyle = map.style ?: return@getMapAsync
+            if (colorTheme == MapColorTheme.DEFAULT) {
+                map.setStyle(styleBuilder) { restored ->
+                    styleRevision++
+                }
+            } else {
+                applyMapColorTheme(loadedStyle, darkMapMode, colorTheme)
+            }
         }
     }
 
@@ -1607,8 +1770,8 @@ private fun MalaysiaOsmMapView(
         }
     }
 
-    // Route lines: only re-serialised when the route set changes, not on every GPS tick
-    LaunchedEffect(route, allRoutes) {
+    // Route lines: only re-serialised when the route set or style changes, not on every GPS tick
+    LaunchedEffect(route, allRoutes, styleRevision) {
         mapView.getMapAsync { map ->
             val style = map.style ?: return@getMapAsync
 
@@ -1664,7 +1827,7 @@ private fun MalaysiaOsmMapView(
     }
 
     // True 3D Extruded Car Model (FillExtrusionLayer)
-    LaunchedEffect(route, lat, lon, followZoom, isFollowingGps, isNavigating) {
+    LaunchedEffect(route, lat, lon, followZoom, isFollowingGps, isNavigating, styleRevision) {
         mapView.getMapAsync { map ->
             val style = map.style ?: return@getMapAsync
             val heading = bearing ?: route?.geometry?.let { g ->
