@@ -78,6 +78,10 @@ object Ka2HotspotConnector {
                 activeCallback = cb
                 cm.requestNetwork(request, cb)
                 cont.invokeOnCancellation {
+                    if (activeCallback === cb) {
+                        cm.bindProcessToNetwork(null)
+                        activeCallback = null
+                    }
                     runCatching { cm.unregisterNetworkCallback(cb) }
                 }
             }
@@ -96,11 +100,10 @@ object Ka2HotspotConnector {
     }
 
     fun disconnect(context: Context) {
+        val cb = activeCallback ?: return
+        activeCallback = null
         val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
         cm.bindProcessToNetwork(null)
-        activeCallback?.let { cb ->
-            runCatching { cm.unregisterNetworkCallback(cb) }
-        }
-        activeCallback = null
+        runCatching { cm.unregisterNetworkCallback(cb) }
     }
 }
