@@ -51,7 +51,9 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
     var wifiPassword by remember { mutableStateOf("") }
     var confirmAction by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
 
-    var repoInput by remember { mutableStateOf("kommuai/bukapilot") }
+    var repoInput by remember(dev.updaterOriginRepo) {
+        mutableStateOf(dev.updaterOriginRepo.ifBlank { "kommuai/bukapilot" })
+    }
     var branchInput by remember(dev.updaterTargetBranch) { mutableStateOf(dev.updaterTargetBranch) }
     var branches by remember { mutableStateOf<List<RepoBranchInfo>>(emptyList()) }
     var branchesLoading by remember { mutableStateOf(false) }
@@ -331,7 +333,17 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
             item {
                 ExpandableSection(
                     title = "Software Updates & Branch",
-                    subtitle = "Branch: ${dev.updaterTargetBranch.ifBlank { "-" }} • ${dev.updaterState.ifBlank { "idle" }}",
+                    subtitle = buildString {
+                        append("Branch: ${dev.updaterTargetBranch.ifBlank { "-" }} • ${dev.updaterState.ifBlank { "idle" }}")
+                        val targetCommit = branches
+                            .firstOrNull { it.name == dev.updaterTargetBranch }
+                            ?.shortSha
+                            .orEmpty()
+                            .ifBlank { dev.updaterAvailableCommit }
+                        if (targetCommit.isNotBlank()) {
+                            append(" • target: $targetCommit")
+                        }
+                    },
                     expanded = expandedSection == "updates",
                     enabled = isConnected,
                     onHelp = { helpDialog = updatesHelp },
@@ -411,9 +423,28 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
                         color = Color(0xFF9CA3AF),
                     )
                     Spacer(Modifier.height(6.dp))
+                    val originLower = dev.updaterOriginRepo.trim().lowercase()
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        AssistChip(onClick = { repoInput = "kommuai/bukapilot" }, label = { Text("kommuai") })
-                        AssistChip(onClick = { repoInput = "bizzkoot/bukapilot" }, label = { Text("bizzkoot") })
+                        listOf("kommuai/bukapilot" to "kommuai", "bizzkoot/bukapilot" to "bizzkoot").forEach { (fullRepo, label) ->
+                            val isOrigin = originLower == fullRepo
+                            AssistChip(
+                                onClick = { repoInput = fullRepo },
+                                label = { Text(label, fontWeight = if (isOrigin) FontWeight.Bold else FontWeight.Normal) },
+                                colors = if (isOrigin) {
+                                    AssistChipDefaults.assistChipColors(
+                                        containerColor = Color(0xFF052E16),
+                                        labelColor = Color(0xFF4ADE80),
+                                    )
+                                } else {
+                                    AssistChipDefaults.assistChipColors()
+                                },
+                                border = if (isOrigin) {
+                                    androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF4ADE80))
+                                } else {
+                                    AssistChipDefaults.assistChipBorder(enabled = true)
+                                },
+                            )
+                        }
                         Spacer(Modifier.weight(1f))
                         Button(
                             onClick = {
@@ -595,7 +626,28 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
                         color = Color(0xFF9CA3AF),
                     )
                     Spacer(Modifier.height(6.dp))
-                    val lookaheadVal = dev.cornerLookahead.ifBlank { "0.0" }
+                    var lookaheadVal by remember(dev.cornerLookahead) { mutableStateOf(dev.cornerLookahead.ifBlank { "0.0" }) }
+    var pendingRebootLabel by remember { mutableStateOf<String?>(null) }
+    if (pendingRebootLabel != null) {
+        AlertDialog(
+            onDismissRequest = { pendingRebootLabel = null },
+            title = { Text("Reboot KA2 to apply?") },
+            text = {
+                Text("${pendingRebootLabel} has been saved on KA2. It takes effect after KA2 restarts. Reboot now?")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        pendingRebootLabel = null
+                        repo.reboot()
+                    }
+                ) { Text("Reboot Now") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingRebootLabel = null }) { Text("Later") }
+            },
+        )
+    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -604,13 +656,20 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
                             val selected = (lookaheadVal.toDoubleOrNull() ?: 0.0) == (valStr.toDoubleOrNull() ?: 0.0)
                             if (selected) {
                                 Button(
-                                    onClick = { repo.saveConfig(mapOf("CornerLookahead" to valStr)) },
+                                    onClick = {
+                                        repo.saveConfig(mapOf("CornerLookahead" to valStr))
+                                        if (!selected) pendingRebootLabel = "Corner Lookahead ($label)"
+                                    },
                                     enabled = isConnected,
                                     modifier = Modifier.weight(1f),
                                 ) { Text(label, maxLines = 1, style = MaterialTheme.typography.labelSmall) }
                             } else {
                                 OutlinedButton(
-                                    onClick = { repo.saveConfig(mapOf("CornerLookahead" to valStr)) },
+                                    onClick = {
+                                        repo.saveConfig(mapOf("CornerLookahead" to valStr))
+                                        lookaheadVal = valStr
+                                        pendingRebootLabel = "Corner Lookahead ($label)"
+                                    },
                                     enabled = isConnected,
                                     modifier = Modifier.weight(1f),
                                 ) { Text(label, maxLines = 1, style = MaterialTheme.typography.labelSmall) }
@@ -657,7 +716,10 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
                                         ) { Text(label, maxLines = 1, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelSmall) }
                                     } else {
                                         OutlinedButton(
-                                            onClick = { repo.saveConfig(mapOf("DngaSteerDeltaUp" to valStr)) },
+                                            onClick = {
+                                                repo.saveConfig(mapOf("DngaSteerDeltaUp" to valStr))
+                                                pendingRebootLabel = "DNGA Steering Ramp Rate ($label)"
+                                            },
                                             enabled = isConnected,
                                             border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFFACC15)),
                                             colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFFEF08A)),
