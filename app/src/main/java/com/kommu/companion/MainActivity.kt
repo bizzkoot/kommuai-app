@@ -129,6 +129,9 @@ class MainActivity : ComponentActivity() {
                             Button(
                                 onClick = {
                                     showExitDialog = false
+                                    // Leaving NavLocationSource on "phone" is deliberate: KA2 falls back to its
+                                    // own GPS and keeps the loaded route; sending "device" would clear the route
+                                    // and leave the trip unroutable until this app comes back.
                                     app.bleManager.disconnect()
                                     app.navCoordinator.voiceAssistant.shutdown()
                                     stopService(Intent(this@MainActivity, NavForegroundService::class.java))

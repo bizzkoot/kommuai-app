@@ -20,6 +20,7 @@ data class PhoneGpsState(
     val longitude: Double = 101.6869,
     val bearing: Double? = null,
     val speedMps: Double = 0.0,
+    val accuracyM: Double = 0.0,
     val hasFix: Boolean = false,
 )
 
@@ -66,16 +67,18 @@ class NavForegroundService : Service() {
     private fun onLocationUpdate(loc: Location) {
         val bearing = if (loc.hasBearing()) loc.bearing.toDouble() else null
         val speed = if (loc.hasSpeed()) loc.speed.toDouble() else 0.0
+        val accuracy = if (loc.hasAccuracy()) loc.accuracy.toDouble() else 8.0
         _gpsState.value = PhoneGpsState(
             latitude = loc.latitude,
             longitude = loc.longitude,
             bearing = bearing,
             speedMps = speed,
+            accuracyM = accuracy,
             hasFix = true,
         )
 
         val app = application as? KommuCompanionApp ?: return
-        app.navCoordinator.onPhoneLocation(loc.latitude, loc.longitude, bearing, speed)
+        app.navCoordinator.onPhoneLocation(loc.latitude, loc.longitude, bearing, speed, accuracy)
     }
 
     override fun onDestroy() {

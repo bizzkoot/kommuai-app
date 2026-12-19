@@ -402,6 +402,14 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
+                    // KA2's updated.py only ever fetches its `origin` remote, so this field must be
+                    // pushed to KA2 or the branch list and the download source disagree.
+                    val repoValid = Regex("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$").matches(repoInput.trim())
+                    Text(
+                        text = "KA2 downloads from origin: ${dev.updaterOriginRepo.ifBlank { "unknown" }}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color(0xFF9CA3AF),
+                    )
                     Spacer(Modifier.height(6.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         AssistChip(onClick = { repoInput = "kommuai/bukapilot" }, label = { Text("kommuai") })
@@ -409,6 +417,7 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
                         Spacer(Modifier.weight(1f))
                         Button(
                             onClick = {
+                                if (repoValid) repo.setUpdaterRemote(repoInput.trim())
                                 scope.launch {
                                     branchesLoading = true
                                     branchError = null
@@ -470,6 +479,7 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
                         onClick = {
                             val b = branchInput.trim()
                             if (b.isNotEmpty()) {
+                                if (repoValid) repo.setUpdaterRemote(repoInput.trim())
                                 scope.launch {
                                     safetyChecking = true
                                     val res = GithubBranchClient.runAntiBrickSafetyCheck(repoInput, b, dev)
@@ -728,6 +738,8 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
                 ) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick = { repo.setNavLocationSource("phone") }) { Text("Use Phone GPS") }
+                        // recovery path if the phone app died while it owned the nav source
+                        OutlinedButton(onClick = { repo.setNavLocationSource("device") }) { Text("Use KA2 GPS") }
                         OutlinedButton(onClick = { repo.remoteSupport() }) { Text("Remote Support") }
                     }
                     Spacer(Modifier.height(8.dp))

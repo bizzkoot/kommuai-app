@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kommu.companion.ble.*
 import com.kommu.companion.nav.NavCoordinator
+import com.kommu.companion.nav.formatDistance
 import kotlin.math.exp
 
 @Composable
@@ -212,13 +213,15 @@ fun DriveHudScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "${navState.distanceToTurnM.toInt()} m • ${navState.nextInstruction}",
+                                text = "${formatDistance(navState.distanceToTurnM)} • ${navState.nextInstruction}",
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = Color.White,
                             )
                             Text(
-                                text = "${navState.selectedDestination?.name ?: "Destination"} • %.1f km".format(activeRoute.distanceM / 1000.0),
+                                text = "${navState.selectedDestination?.name ?: "Destination"} • ${
+                                    formatDistance(if (navState.remainingDistanceM > 0.0) navState.remainingDistanceM else activeRoute.distanceM)
+                                }",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = Color(0xFFD1FAE5),
                             )

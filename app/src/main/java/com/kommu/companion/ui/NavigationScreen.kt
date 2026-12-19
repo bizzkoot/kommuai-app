@@ -44,6 +44,7 @@ import com.kommu.companion.nav.LaneInfo
 import com.kommu.companion.nav.NavCoordinator
 import com.kommu.companion.nav.NavForegroundService
 import com.kommu.companion.nav.OsmRoute
+import com.kommu.companion.nav.formatDistance
 import kotlinx.coroutines.launch
 import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.camera.CameraUpdateFactory
@@ -68,6 +69,9 @@ fun NavigationScreen(navCoordinator: NavCoordinator) {
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val navState by navCoordinator.uiState.collectAsState()
+    val ka2State by navCoordinator.ka2State.collectAsState()
+    val ka2Banner by navCoordinator.ka2Banner.collectAsState()
+    val ka2Connected by navCoordinator.ka2Connected.collectAsState()
     val gps by NavForegroundService.gpsState.collectAsState()
     var recenterTrigger by remember { mutableIntStateOf(0) }
     var isFollowingGps by remember { mutableStateOf(true) }
@@ -296,6 +300,39 @@ fun NavigationScreen(navCoordinator: NavCoordinator) {
                 }
             }
 
+            // Recent destinations (idle only, after search results are cleared)
+            if (navState.activeRoute == null && !navState.isRoutePreview && pendingPin == null &&
+                navState.searchResults.isEmpty() && navState.savedPlaces.recents.isNotEmpty()
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    navState.savedPlaces.recents.take(4).forEach { recent ->
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = Color(0xEE141821),
+                            modifier = Modifier.clickable {
+                                pendingPin = recent
+                                pinPurpose = "navigate"
+                                pendingSavedKind = null
+                                jumpToPinTrigger++
+                            },
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Icon(Icons.Default.History, contentDescription = null, tint = Color(0xFF9CA3AF), modifier = Modifier.size(16.dp))
+                                Text(recent.name.take(12), style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                    }
+                }
+            }
+
             if (navState.isSearching) {
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             }
@@ -336,6 +373,20 @@ fun NavigationScreen(navCoordinator: NavCoordinator) {
                                     TextButton(onClick = { navCoordinator.addFavorite(place) }, contentPadding = PaddingValues(0.dp)) {
                                         Text("+ Fav", style = MaterialTheme.typography.labelSmall, color = Color(0xFFFDE68A))
                                     }
+                                    // Stops are owned by KA2, so adding one needs a live BLE link
+                                    if (ka2Connected && ka2State.navStops.size < 10) {
+                                        TextButton(
+                                            onClick = {
+                                                keyboardController?.hide()
+                                                focusManager.clearFocus()
+                                                navCoordinator.addStop(place)
+                                                navCoordinator.clearSearchResults()
+                                            },
+                                            contentPadding = PaddingValues(0.dp),
+                                        ) {
+                                            Text("+ Stop", style = MaterialTheme.typography.labelSmall, color = Color(0xFF93C5FD))
+                                        }
+                                    }
                                 }
                             }
                             HorizontalDivider(color = Color(0xFF262C3A))
@@ -347,16 +398,29 @@ fun NavigationScreen(navCoordinator: NavCoordinator) {
             // Active Turn-by-Turn Guidance Banner (Clean Top Guidance Card)
             navState.activeRoute?.let { route ->
                 val currentStep = route.steps.getOrNull(navState.currentStepIndex)
-                val nextStep = route.steps.getOrNull(navState.currentStepIndex + 1)
-                val activeLanes = currentStep?.lanes?.takeIf { it.isNotEmpty() }
-                    ?: nextStep?.lanes?.takeIf { it.isNotEmpty() }
-                    ?: emptyList()
+                val nextStep = route.steps.getOrNull(navState.nextStepIndex)
+                // Lane guidance is only useful just before the junction (Google shows it ~300-450 m out)
+                val activeLanes = if (navState.distanceToTurnM <= 450.0) {
+                    currentStep?.lanes?.takeIf { it.isNotEmpty() }
+                        ?: nextStep?.lanes?.takeIf { it.isNotEmpty() }
+                        ?: emptyList()
+                } else {
+                    emptyList()
+                }
+                // Mirror KA2's `nv` banner only when it is driving the SAME route we drew on the map
+                // (after an app restart the phone may have rebuilt a different alternative).
+                val ka2Driving = ka2State.navStatus == "route_active" &&
+                    ka2State.navInstalledRouteId == route.routeId &&
+                    !ka2Banner?.primary.isNullOrBlank()
+                val bannerDistance = if (ka2Driving) ka2Banner?.maneuverDistanceM ?: 0.0 else navState.distanceToTurnM
+                val bannerPrimary = if (ka2Driving) ka2Banner?.primary.orEmpty() else navState.nextInstruction
+                val bannerSecondary = if (ka2Driving) ka2Banner?.secondary.orEmpty() else navState.afterNextInstruction
 
                 Card(
                     shape = RoundedCornerShape(14.dp),
                     colors = CardDefaults.cardColors(containerColor = Color(0xEE0F3D2E)),
                 ) {
-                    Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                    Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -365,41 +429,41 @@ fun NavigationScreen(navCoordinator: NavCoordinator) {
                             Row(
                                 modifier = Modifier.weight(1f),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
                                 Surface(
-                                    shape = RoundedCornerShape(14.dp),
+                                    shape = RoundedCornerShape(12.dp),
                                     color = Color(0xFF14532D),
-                                    modifier = Modifier.size(64.dp),
+                                    modifier = Modifier.size(52.dp),
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
                                         Icon(
                                             imageVector = maneuverIcon(currentStep?.maneuver ?: ""),
                                             contentDescription = null,
                                             tint = Color(0xFF4ADE80),
-                                            modifier = Modifier.size(50.dp),
+                                            modifier = Modifier.size(40.dp),
                                         )
                                     }
                                 }
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = "${navState.distanceToTurnM.toInt()} m",
-                                        style = MaterialTheme.typography.headlineMedium,
+                                        text = formatDistance(bannerDistance),
+                                        style = MaterialTheme.typography.headlineSmall,
                                         fontWeight = FontWeight.ExtraBold,
                                         color = Color(0xFF4ADE80),
                                     )
                                     Text(
-                                        text = navState.nextInstruction,
-                                        style = MaterialTheme.typography.titleLarge,
+                                        text = bannerPrimary,
+                                        style = MaterialTheme.typography.titleMedium,
                                         fontWeight = FontWeight.SemiBold,
                                         color = Color.White,
                                         maxLines = 2,
                                         overflow = TextOverflow.Ellipsis,
                                     )
-                                    if (nextStep != null && nextStep.instruction.isNotBlank()) {
+                                    if (bannerSecondary.isNotBlank()) {
                                         Spacer(Modifier.height(2.dp))
                                         Text(
-                                            text = "Then: ${nextStep.instruction}",
+                                            text = if (bannerSecondary.startsWith("Then", ignoreCase = true)) bannerSecondary else "Then: $bannerSecondary",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = Color(0xFFA7F3D0),
                                             maxLines = 1,
@@ -606,7 +670,10 @@ fun NavigationScreen(navCoordinator: NavCoordinator) {
         // Bottom Trip Bar (when navigating) OR subtle GPS Pill (when idle, above MapLibre watermark)
         val activeRoute = navState.activeRoute
         if (activeRoute != null && pendingPin == null) {
-            val etaText = remember(activeRoute.routeId) { formatEta(activeRoute.durationSec) }
+            // Recomputed on every guidance update so the ETA clock and distance count down live
+            val remainingM = if (navState.remainingDistanceM > 0.0) navState.remainingDistanceM else activeRoute.distanceM
+            val remainingSec = if (navState.remainingDurationSec > 0.0) navState.remainingDurationSec else activeRoute.durationSec
+            val etaText = formatEta(remainingSec)
             Card(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -615,6 +682,7 @@ fun NavigationScreen(navCoordinator: NavCoordinator) {
                 shape = RoundedCornerShape(14.dp),
                 colors = CardDefaults.cardColors(containerColor = Color(0xEE141821)),
             ) {
+                Column {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -630,7 +698,7 @@ fun NavigationScreen(navCoordinator: NavCoordinator) {
                             color = Color(0xFF4ADE80),
                         )
                         Text(
-                            text = "%.1f km • %.0f min".format(activeRoute.distanceM / 1000.0, activeRoute.durationSec / 60.0),
+                            text = "${formatDistance(remainingM)} • %.0f min".format(remainingSec / 60.0),
                             style = MaterialTheme.typography.bodySmall,
                             color = Color(0xFFD1D5DB),
                         )
@@ -681,6 +749,43 @@ fun NavigationScreen(navCoordinator: NavCoordinator) {
                             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF991B1B)),
                         ) { Text("End", color = Color.White) }
                     }
+                }
+                // KA2-owned stop list (rendered once there is more than one leg)
+                if (ka2State.navStops.size >= 2) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 12.dp, end = 12.dp, bottom = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        ka2State.navStops.take(3).forEachIndexed { idx, stop ->
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (idx == 0) Color(0xFF14532D) else Color(0xFF1F2937),
+                                // shortcut: tap removes the stop without a confirm dialog; add undo if stops become editable while driving
+                                modifier = Modifier.clickable { navCoordinator.removeStop(stop.id) },
+                            ) {
+                                Text(
+                                    text = "${idx + 1}. ${stop.name.take(10)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (idx == 0) Color(0xFF4ADE80) else Color(0xFFD1D5DB),
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                )
+                            }
+                        }
+                        if (ka2State.navStops.size > 3) {
+                            Text("+${ka2State.navStops.size - 3}", style = MaterialTheme.typography.labelSmall, color = Color(0xFF9CA3AF))
+                        }
+                        Spacer(Modifier.weight(1f))
+                        TextButton(
+                            onClick = { navCoordinator.skipCurrentStop() },
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                        ) {
+                            Text("Skip", style = MaterialTheme.typography.labelMedium, color = Color(0xFF93C5FD))
+                        }
+                    }
+                }
                 }
             }
         } else if (!navState.isRoutePreview) {

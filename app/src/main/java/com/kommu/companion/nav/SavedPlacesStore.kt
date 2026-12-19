@@ -8,6 +8,7 @@ data class SavedPlacesState(
     val home: PlaceResult? = null,
     val work: PlaceResult? = null,
     val favorites: List<PlaceResult> = emptyList(),
+    val recents: List<PlaceResult> = emptyList(),
 )
 
 class SavedPlacesStore(context: Context) {
@@ -18,7 +19,18 @@ class SavedPlacesStore(context: Context) {
             home = decodePlace(prefs.getString("home", null)),
             work = decodePlace(prefs.getString("work", null)),
             favorites = decodeList(prefs.getString("favorites", null)),
+            recents = decodeList(prefs.getString("recents", null)),
         )
+    }
+
+    fun addRecent(place: PlaceResult): SavedPlacesState {
+        val current = load().recents.filterNot {
+            it.name == place.name && kotlin.math.abs(it.latitude - place.latitude) < 1e-4
+        }
+        val updated = (listOf(place) + current).take(8)
+        val arr = JSONArray().apply { updated.forEach { put(encodePlace(it)) } }
+        prefs.edit().putString("recents", arr.toString()).apply()
+        return load()
     }
 
     fun setHome(place: PlaceResult?): SavedPlacesState {

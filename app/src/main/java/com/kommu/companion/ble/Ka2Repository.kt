@@ -1,6 +1,7 @@
 package com.kommu.companion.ble
 
 import android.util.Base64
+import android.util.Log
 import com.kommu.companion.logs.DriveLogEntry
 import com.kommu.companion.logs.DriveLogPoint
 import kotlinx.coroutines.*
@@ -29,9 +30,14 @@ data class Ka2DeviceState(
     val navStatus: String = "idle",
     val navActive: Boolean = false,
     val navStopCount: Int = 0,
+    val navStops: List<Ka2NavStop> = emptyList(),
+    val navStopIndex: Int = 0,
+    val navStopListVersion: Int = 0,
+    val navInstalledRouteId: String = "",
     val navRouteRequest: Map<String, Any?>? = null,
     val wifiList: List<Map<String, Any?>> = emptyList(),
     val updaterTargetBranch: String = "",
+    val updaterOriginRepo: String = "",
     val updaterState: String = "",
     val updateFailedCount: String = "",
     val lastUpdateTime: String = "",
@@ -42,6 +48,12 @@ data class Ka2DeviceState(
     val supportTunnelOutput: String = "",
 )
 
+data class Ka2NavLane(
+    val directions: List<String> = emptyList(),
+    val active: Boolean = false,
+    val activeDirection: String = "",
+)
+
 data class Ka2NavBanner(
     val primary: String = "",
     val secondary: String = "",
@@ -50,6 +62,16 @@ data class Ka2NavBanner(
     val maneuverType: String = "",
     val maneuverModifier: String = "",
     val destinationName: String = "",
+    val lanes: List<Ka2NavLane> = emptyList(),
+)
+
+/** One KA2-owned waypoint. `id` is device-assigned, so stop edits must use it verbatim. */
+data class Ka2NavStop(
+    val id: String = "",
+    val name: String = "",
+    val placeName: String = "",
+    val latitude: Double = 0.0,
+    val longitude: Double = 0.0,
 )
 
 data class ModelPolyline(
@@ -136,7 +158,22 @@ class Ka2Repository(val ble: Ka2BleManager) {
     private val _ka2DriveLog = MutableSharedFlow<DriveLogEntry>(extraBufferCapacity = 8)
     val ka2DriveLog: SharedFlow<DriveLogEntry> = _ka2DriveLog.asSharedFlow()
 
+    private var lastChannel: Int? = null
+    private var navPanelSubscribed = false
+
     init {
+        // appbridged clears its send channel on every manager start (KA2 reboot), so without a
+        // fresh curPage it streams nothing and the app keeps showing pre-reboot values.
+        scope.launch {
+            var prevStatus = BleConnectionStatus.DISCONNECTED
+            ble.status.collect { st ->
+                if (st == BleConnectionStatus.CONNECTED && prevStatus != BleConnectionStatus.CONNECTED) {
+                    lastChannel?.let { sendSettingsPayload(it, mapOf("msgType" to "curPage")) }
+                    if (navPanelSubscribed) setNavPanelSubscribed(true)
+                }
+                prevStatus = st
+            }
+        }
         scope.launch {
             ble.messages.collect { msg ->
                 when (msg.channel) {
@@ -152,6 +189,7 @@ class Ka2Repository(val ble: Ka2BleManager) {
     }
 
     fun selectChannel(channel: Int) {
+        lastChannel = channel
         sendSettingsPayload(channel, mapOf("msgType" to "curPage"))
     }
 
@@ -184,6 +222,7 @@ class Ka2Repository(val ble: Ka2BleManager) {
 
     fun updateAction(action: String) = sendSettings(mapOf("msgType" to "update", "action" to action))
     fun changeTargetBranch(branch: String) = sendSettings(mapOf("msgType" to "changeTargetBranch", "targetBranch" to branch))
+    fun setUpdaterRemote(repo: String) = sendSettings(mapOf("msgType" to "setUpdaterRemote", "repo" to repo))
     fun setGithubSsh(username: String, keys: String? = null) = sendSettings(
         buildMap {
             put("msgType", "ssh")
@@ -279,23 +318,29 @@ class Ka2Repository(val ble: Ka2BleManager) {
 
     // --- Navigation Commands ---
 
+    // KA2 keeps NavLocationSource in params across disconnects/reboots; "phone" must be released
+    // back to "device" when this app stops streaming, or KA2 waits for GPS that will never come.
     fun setNavLocationSource(mode: String = "phone") = sendSettings(
         mapOf("msgType" to "navLocationSource", "sourceMode" to mode)
     )
 
-    fun setNavPanelSubscribed(active: Boolean) = sendSettings(
-        mapOf("msgType" to "navPanelSubscription", "active" to active)
-    )
+    fun setNavPanelSubscribed(active: Boolean) {
+        navPanelSubscribed = active
+        sendSettings(mapOf("msgType" to "navPanelSubscription", "active" to active))
+    }
 
-    fun navAddStop(name: String, latitude: Double, longitude: Double, address: String = "") {
+    fun navAddStop(name: String, latitude: Double, longitude: Double, address: String = "", stopId: String? = null) {
         sendSettings(
             mapOf(
                 "msgType" to "navAddStop",
                 "operationId" to "op-${UUID.randomUUID()}",
+                // firmware's normalize_destination_payload prefers place_name, so it must be the
+                // place name (not the address) or KA2 shows the whole address as the destination.
                 "stop" to mapOf(
-                    "id" to "stop-${UUID.randomUUID()}",
+                    "id" to (stopId?.takeIf { it.isNotBlank() } ?: "stop-${UUID.randomUUID()}"),
                     "name" to name.take(80),
-                    "place_name" to (address.ifBlank { name }).take(160),
+                    "place_name" to name.take(80),
+                    "town" to address.take(80),
                     "latitude" to latitude,
                     "longitude" to longitude,
                 ),
@@ -303,8 +348,29 @@ class Ka2Repository(val ble: Ka2BleManager) {
         )
     }
 
-    fun navSkipStop() = sendSettings(
-        mapOf("msgType" to "navSkipStop", "operationId" to "op-${UUID.randomUUID()}")
+    // appbridged requires expectedStopId to match the current head stop, else "active_stop_changed".
+    fun navSkipStop(expectedStopId: String) = sendSettings(
+        mapOf(
+            "msgType" to "navSkipStop",
+            "operationId" to "op-${UUID.randomUUID()}",
+            "expectedStopId" to expectedStopId,
+        )
+    )
+
+    fun navRemoveStop(stopId: String) = sendSettings(
+        mapOf(
+            "msgType" to "navRemoveStop",
+            "operationId" to "op-${UUID.randomUUID()}",
+            "stopId" to stopId,
+        )
+    )
+
+    fun navReorderStops(stopIds: List<String>) = sendSettings(
+        mapOf(
+            "msgType" to "navReorderStops",
+            "operationId" to "op-${UUID.randomUUID()}",
+            "stopIds" to stopIds,
+        )
     )
 
     fun navClearStops() = sendSettings(
@@ -348,6 +414,8 @@ class Ka2Repository(val ble: Ka2BleManager) {
         routeGeneration: Int,
         routeId: String,
         routeJsonBytes: ByteArray,
+        sourceMode: String,
+        stopVersion: Int?,
     ) {
         val transferId = "tr-${UUID.randomUUID()}"
         val candidateSetId = "cs-${UUID.randomUUID()}"
@@ -359,20 +427,31 @@ class Ka2Repository(val ble: Ka2BleManager) {
         val rawChunkSize = 4096
         val totalParts = (routeJsonBytes.size + rawChunkSize - 1) / rawChunkSize
 
+        // appbridged validates every start/part against the pending request: sourceMode, stopVersion
+        // and the candidate manifest (payloadSha256/payloadBytes) are mandatory or it is dropped.
+        val identity = HashMap<String, Any?>()
+        identity["requestId"] = requestId
+        identity["transferId"] = transferId
+        identity["sessionId"] = sessionId
+        identity["destKey"] = destKey
+        identity["routeGeneration"] = routeGeneration
+        identity["sourceMode"] = sourceMode
+        if (stopVersion != null) identity["stopVersion"] = stopVersion
+        identity["totalBytes"] = routeJsonBytes.size
+        identity["partCount"] = totalParts
+
         sendSettings(
-            mapOf(
+            identity + mapOf(
                 "msgType" to "navRouteResponseStart",
-                "requestId" to requestId,
-                "transferId" to transferId,
-                "sessionId" to sessionId,
-                "destKey" to destKey,
-                "routeGeneration" to routeGeneration,
                 "candidateSetId" to candidateSetId,
                 "activeRouteId" to routeId,
-                "candidateRoutes" to listOf(mapOf("routeId" to routeId, "index" to 0)),
-                "totalBytes" to routeJsonBytes.size,
-                "partCount" to totalParts,
-                "routeDigest" to sha256,
+                "candidateRoutes" to listOf(
+                    mapOf(
+                        "routeId" to routeId,
+                        "payloadSha256" to sha256,
+                        "payloadBytes" to routeJsonBytes.size,
+                    )
+                ),
             )
         )
 
@@ -382,15 +461,10 @@ class Ka2Repository(val ble: Ka2BleManager) {
             val slice = routeJsonBytes.copyOfRange(start, end)
             val b64 = Base64.encodeToString(slice, Base64.NO_WRAP)
             sendSettings(
-                mapOf(
+                identity + mapOf(
                     "msgType" to "navRouteResponsePart",
-                    "requestId" to requestId,
-                    "transferId" to transferId,
-                    "sessionId" to sessionId,
-                    "destKey" to destKey,
-                    "routeGeneration" to routeGeneration,
                     "partIndex" to partIndex,
-                    "dataBase64" to b64,
+                    "routePartBase64" to b64,
                 )
             )
         }
@@ -427,6 +501,21 @@ class Ka2Repository(val ble: Ka2BleManager) {
             (m[k] as? Boolean)?.let { newToggles[k] = it }
         }
         val stopList = m["navStopList"] as? List<*>
+        val stops = stopList?.mapNotNull { raw ->
+            val s = raw as? Map<*, *> ?: return@mapNotNull null
+            val sLat = (s["latitude"] as? Number)?.toDouble() ?: return@mapNotNull null
+            val sLon = (s["longitude"] as? Number)?.toDouble() ?: return@mapNotNull null
+            Ka2NavStop(
+                id = (s["id"] as? String).orEmpty(),
+                name = (s["name"] as? String).orEmpty(),
+                placeName = (s["place_name"] as? String).orEmpty(),
+                latitude = sLat,
+                longitude = sLon,
+            )
+        }
+        if (stopList != null && stops.orEmpty().map { it.id } != prev.navStops.map { it.id }) {
+            Log.i("KommuBLE", "navStops=${stops.orEmpty().size} head=${stops.orEmpty().firstOrNull()?.name.orEmpty()} ids=${stops.orEmpty().map { it.id.take(12) }}")
+        }
         _deviceState.value = prev.copy(
             dongleId = (m["dongleID"] as? String) ?: prev.dongleId,
             currentVersion = (m["currentVersion"] as? String) ?: prev.currentVersion,
@@ -448,9 +537,16 @@ class Ka2Repository(val ble: Ka2BleManager) {
             navStatus = (m["navStatus"] as? String) ?: prev.navStatus,
             navActive = (m["navActive"] as? Boolean) ?: prev.navActive,
             navStopCount = stopList?.size ?: prev.navStopCount,
+            navStops = if (stopList != null) stops.orEmpty() else prev.navStops,
+            navStopIndex = (m["navStopIndex"] as? Number)?.toInt() ?: prev.navStopIndex,
+            navStopListVersion = (m["navStopListVersion"] as? Number)?.toInt() ?: prev.navStopListVersion,
+            // appbridged only publishes this while an installed route is active: it is the routeId we sent
+            navInstalledRouteId = (m["navRouteCandidateContext"] as? Map<*, *>)?.get("activeRouteId") as? String
+                ?: prev.navInstalledRouteId,
             navRouteRequest = (m["navRouteRequest"] as? Map<String, Any?>) ?: prev.navRouteRequest,
             wifiList = (m["wifiList"] as? List<Map<String, Any?>>) ?: prev.wifiList,
             updaterTargetBranch = (m["UpdaterTargetBranch"] as? String) ?: prev.updaterTargetBranch,
+            updaterOriginRepo = (m["UpdaterOriginRepo"] as? String) ?: prev.updaterOriginRepo,
             updaterState = (m["UpdaterState"] as? String) ?: prev.updaterState,
             updateFailedCount = (m["UpdateFailedCount"] as? String) ?: prev.updateFailedCount,
             lastUpdateTime = (m["LastUpdateTime"] as? String) ?: prev.lastUpdateTime,
@@ -474,6 +570,7 @@ class Ka2Repository(val ble: Ka2BleManager) {
                 maneuverType = (it["mt"] as? String).orEmpty(),
                 maneuverModifier = (it["mm"] as? String).orEmpty(),
                 destinationName = (it["dn"] as? String).orEmpty(),
+                lanes = parseNavLanes(it["l"] as? List<*>),
             )
         }
         val leadOne = parseLead(m["o"] as? Map<String, Any?>)
@@ -502,6 +599,20 @@ class Ka2Repository(val ble: Ka2BleManager) {
             roadEdges = roadEdges,
             nav = navBanner,
         )
+    }
+
+    // nv.l = [[directions...], active, activeDirection] per lane (appbridged.py visualization)
+    private fun parseNavLanes(raw: List<*>?): List<Ka2NavLane> {
+        if (raw == null) return emptyList()
+        return raw.mapNotNull { entry ->
+            val lane = entry as? List<*> ?: return@mapNotNull null
+            val dirs = (lane.getOrNull(0) as? List<*>)?.mapNotNull { it as? String }.orEmpty()
+            Ka2NavLane(
+                directions = dirs,
+                active = (lane.getOrNull(1) as? Boolean) ?: false,
+                activeDirection = (lane.getOrNull(2) as? String).orEmpty(),
+            )
+        }
     }
 
     private fun parseLead(m: Map<String, Any?>?): LeadVehicle? {

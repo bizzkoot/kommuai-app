@@ -37,7 +37,30 @@ data class RouteStep(
     val lanes: List<LaneInfo> = emptyList(),
     val hasTollClass: Boolean = false,
     val roadRef: String = "",
+    val maneuverType: String = "",
+    val maneuverModifier: String = "",
 )
+
+/** Steps worth announcing: drops OSRM's "continue"/"new name"/"turn straight" road-name noise. */
+fun isGuidanceNoOp(step: RouteStep): Boolean {
+    val m = step.maneuver.trim()
+    val type = when {
+        m.startsWith("new name") -> "new name"
+        m.startsWith("on ramp") -> "on ramp"
+        m.startsWith("off ramp") -> "off ramp"
+        m.startsWith("end of road") -> "end of road"
+        m.startsWith("roundabout") || m.startsWith("rotary") -> "roundabout"
+        else -> m.substringBefore(' ')
+    }
+    val modifier = m.removePrefix(type).trim()
+    return type == "depart" || type == "continue" || type == "new name" ||
+        (type == "turn" && modifier == "straight")
+}
+
+fun meaningfulStepIndices(steps: List<RouteStep>): List<Int> {
+    if (steps.isEmpty()) return emptyList()
+    return steps.indices.filter { !isGuidanceNoOp(steps[it]) }.ifEmpty { listOf(steps.lastIndex) }
+}
 
 data class TollSummary(
     val tollCount: Int = 0,
@@ -362,6 +385,8 @@ object MalaysiaOsmClient {
                                     lanes = lanes,
                                     hasTollClass = hasToll,
                                     roadRef = ref,
+                                    maneuverType = type.take(32),
+                                    maneuverModifier = mod.take(32),
                                 )
                             )
                         }
@@ -369,12 +394,14 @@ object MalaysiaOsmClient {
 
                     if (geometry.size >= 2 && steps.isNotEmpty()) {
                         val routeId = "osm-${System.currentTimeMillis()}-$rIdx"
-                        val ka2Json = buildKa2RouteJson(routeId, geometry, steps)
+                        val distanceM = r.optDouble("distance", 0.0)
+                        val durationSec = r.optDouble("duration", 0.0)
+                        val ka2Json = buildKa2RouteJson(routeId, geometry, steps, distanceM, durationSec)
                         result.add(
                             OsmRoute(
                                 routeId = routeId,
-                                distanceM = r.optDouble("distance", 0.0),
-                                durationSec = r.optDouble("duration", 0.0),
+                                distanceM = distanceM,
+                                durationSec = durationSec,
                                 geometry = geometry,
                                 steps = steps,
                                 ka2JsonBytes = ka2Json,
@@ -415,13 +442,18 @@ object MalaysiaOsmClient {
         return when (type) {
             "depart" -> "Head ${modifier.ifBlank { "straight" }}$onto"
             "arrive" -> "You have arrived at your destination"
+            "new name", "continue" -> "Continue$onto"
             "roundabout", "rotary" -> "Enter roundabout and take exit$onto"
             "merge" -> "Merge ${modifier.ifBlank { "" }}$onto".trim()
             "fork" -> "Keep ${modifier.ifBlank { "straight" }} at the fork$onto"
             "on ramp", "off ramp" -> "Take ramp ${modifier.ifBlank { "" }}$onto".trim()
+            "end of road" -> {
+                val dir = modifier.replace("-", " ").ifBlank { "ahead" }
+                "At the end of the road, turn $dir$onto"
+            }
             else -> {
                 val dir = modifier.replace("-", " ").ifBlank { "ahead" }
-                "Turn $dir$onto"
+                if (dir == "straight") "Continue$onto" else "Turn $dir$onto"
             }
         }
     }
@@ -430,53 +462,44 @@ object MalaysiaOsmClient {
         routeId: String,
         geometry: List<RoutePoint>,
         steps: List<RouteStep>,
+        distanceM: Double,
+        durationSec: Double,
     ): ByteArray {
+        // KA2 aborts a route request after 20 s, so the JSON has to stay small enough for BLE.
+        val simplified = simplifyGeometry(geometry, 8.0)
         val root = JSONObject()
         root.put("schemaVersion", 1)
         root.put("routeId", routeId)
+        // KA2's route_engine derives remaining distance/time from these; without them remaining is always 0.
+        root.put("totalDistance", round1(distanceM))
+        root.put("totalDuration", round1(durationSec))
 
         val geoArr = JSONArray()
-        for (pt in geometry) {
+        for (pt in simplified) {
             geoArr.put(JSONObject().apply {
-                put("latitude", pt.latitude)
-                put("longitude", pt.longitude)
+                put("latitude", round6(pt.latitude))
+                put("longitude", round6(pt.longitude))
             })
         }
         root.put("geometry", geoArr)
 
         val stepsArr = JSONArray()
         val speechArr = JSONArray()
-        for (st in steps) {
+        val guidance = meaningfulStepIndices(steps)
+        for (i in steps.indices) {
+            val st = steps[i]
+            val afterIdx = guidance.firstOrNull { it > i } ?: -1
+            val afterText = if (afterIdx >= 0) steps[afterIdx].instruction else ""
             stepsArr.put(JSONObject().apply {
                 put("location", JSONObject().apply {
-                    put("latitude", st.latitude)
-                    put("longitude", st.longitude)
+                    put("latitude", round6(st.latitude))
+                    put("longitude", round6(st.longitude))
                 })
-                put("distance", st.distanceM)
-                put("duration", st.durationSec)
+                put("distance", round1(st.distanceM))
+                put("duration", round1(st.durationSec))
                 put("maneuver", st.maneuver)
                 put("instruction", st.instruction)
-                val banners = JSONArray()
-                if (st.lanes.isNotEmpty()) {
-                    val subComponents = JSONArray()
-                    for (lane in st.lanes.take(16)) {
-                        subComponents.put(JSONObject().apply {
-                            put("type", "lane")
-                            put("text", lane.directions.joinToString(","))
-                            put("active", lane.active)
-                            put("directions", JSONArray(lane.directions))
-                        })
-                    }
-                    banners.put(JSONObject().apply {
-                        put("distanceAlongGeometry", st.distanceM)
-                        put("primary", JSONObject().apply { put("text", st.instruction) })
-                        put("sub", JSONObject().apply {
-                            put("text", "")
-                            put("components", subComponents)
-                        })
-                    })
-                }
-                put("bannerInstructions", banners)
+                put("bannerInstructions", buildBanners(st, afterText))
             })
             if (st.instruction.isNotBlank()) {
                 speechArr.put(JSONObject().apply {
@@ -486,7 +509,135 @@ object MalaysiaOsmClient {
         }
         root.put("steps", stepsArr)
         root.put("speechInstructions", speechArr)
-        return root.toString().toByteArray(Charsets.UTF_8)
+        val bytes = root.toString().toByteArray(Charsets.UTF_8)
+        android.util.Log.i(
+            "KommuNav",
+            "KA2 route json geometry=${simplified.size}/${geometry.size} steps=${steps.size} bytes=${bytes.size}",
+        )
+        return bytes
+    }
+
+    /**
+     * Every step gets banner instructions (KA2 reads maneuver type/modifier + lane active_direction
+     * from the current step's banner to drive nav desires and lane positioning).
+     * route_engine keeps the last banner whose distanceAlongGeometry exceeds the remaining distance,
+     * so banners are emitted far-first.
+     */
+    private fun buildBanners(st: RouteStep, afterText: String): JSONArray {
+        val arr = JSONArray()
+        val legM = st.distanceM
+        if (legM > 320.0) {
+            arr.put(bannerJson(st, round1(minOf(legM, 800.0)), afterText))
+            arr.put(bannerJson(st, 300.0, ""))
+        } else {
+            arr.put(bannerJson(st, round1(maxOf(legM, 1.0)), afterText))
+        }
+        return arr
+    }
+
+    private fun bannerJson(st: RouteStep, distanceAlongGeometry: Double, secondaryText: String): JSONObject {
+        val banner = JSONObject()
+        banner.put("distanceAlongGeometry", distanceAlongGeometry)
+        banner.put("primary", JSONObject().apply {
+            put("text", st.instruction.take(256))
+            put("type", st.maneuverType.take(32))
+            put("modifier", st.maneuverModifier.take(32))
+        })
+        if (secondaryText.isNotBlank()) {
+            banner.put("secondary", JSONObject().apply { put("text", "Then ${secondaryText.take(200)}") })
+        }
+        if (st.lanes.isNotEmpty()) {
+            val subComponents = JSONArray()
+            for (lane in st.lanes.take(16)) {
+                subComponents.put(JSONObject().apply {
+                    put("type", "lane")
+                    put("text", lane.directions.joinToString(",").take(256))
+                    put("active", lane.active)
+                    // firmware reads snake_case active_direction -> activeLaneDirection
+                    put("active_direction", laneActiveDirection(lane, st.maneuverModifier))
+                    put("directions", JSONArray(lane.directions))
+                })
+            }
+            banner.put("sub", JSONObject().apply {
+                put("text", "")
+                put("components", subComponents)
+            })
+        }
+        return banner
+    }
+
+    private fun laneActiveDirection(lane: LaneInfo, maneuverModifier: String): String {
+        if (!lane.active) return "none"
+        if (lane.directions.size == 1) return normalizeLaneDirection(lane.directions[0])
+        val mapped = normalizeLaneDirection(maneuverModifier)
+        if (mapped != "none") return mapped
+        return lane.directions.firstOrNull()?.let(::normalizeLaneDirection) ?: "none"
+    }
+
+    /**
+     * Firmware's string_to_direction() is case-sensitive and space-separated ("slight left" ->
+     * slightLeft); "slightLeft" would normalise to "none". Sharp variants fold into left/right.
+     */
+    private fun normalizeLaneDirection(raw: String): String {
+        val d = raw.lowercase().replace("-", " ")
+        return when {
+            d.contains("slight") && d.contains("left") -> "slight left"
+            d.contains("slight") && d.contains("right") -> "slight right"
+            d.contains("left") -> "left"
+            d.contains("right") -> "right"
+            d.contains("straight") -> "straight"
+            else -> "none"
+        }
+    }
+
+    private fun round1(v: Double): Double = round(v * 10.0) / 10.0
+
+    private fun round6(v: Double): Double = round(v * 1_000_000.0) / 1_000_000.0
+
+    /** Douglas-Peucker: drops geometry points that deviate less than [toleranceM] from the line. */
+    private fun simplifyGeometry(points: List<RoutePoint>, toleranceM: Double): List<RoutePoint> {
+        if (points.size < 3) return points
+        val keep = BooleanArray(points.size)
+        keep[0] = true
+        keep[points.lastIndex] = true
+        val stack = ArrayDeque<Int>()
+        stack.addLast(0)
+        stack.addLast(points.lastIndex)
+        while (stack.isNotEmpty()) {
+            val end = stack.removeLast()
+            val start = stack.removeLast()
+            if (end - start < 2) continue
+            var maxDev = 0.0
+            var maxIdx = -1
+            for (i in start + 1 until end) {
+                val dev = perpendicularMeters(points[i], points[start], points[end])
+                if (dev > maxDev) {
+                    maxDev = dev
+                    maxIdx = i
+                }
+            }
+            if (maxDev > toleranceM && maxIdx > 0) {
+                keep[maxIdx] = true
+                stack.addLast(start)
+                stack.addLast(maxIdx)
+                stack.addLast(maxIdx)
+                stack.addLast(end)
+            }
+        }
+        return points.filterIndexed { i, _ -> keep[i] }
+    }
+
+    private fun perpendicularMeters(p: RoutePoint, a: RoutePoint, b: RoutePoint): Double {
+        val mPerLat = 111320.0
+        val mPerLon = 111320.0 * cos(Math.toRadians(a.latitude)).coerceAtLeast(0.1)
+        val bx = (b.longitude - a.longitude) * mPerLon
+        val by = (b.latitude - a.latitude) * mPerLat
+        val px = (p.longitude - a.longitude) * mPerLon
+        val py = (p.latitude - a.latitude) * mPerLat
+        val len2 = bx * bx + by * by
+        if (len2 <= 1e-9) return hypot(px, py)
+        val t = ((px * bx + py * by) / len2).coerceIn(0.0, 1.0)
+        return hypot(px - bx * t, py - by * t)
     }
 
     private val malaysianTollRefs = setOf(
@@ -579,6 +730,26 @@ object MalaysiaOsmClient {
                 )
             )
         }
+    }
+
+    /** Shortest distance from a point to a polyline (equirectangular; enough for corridor filters). */
+    fun distanceToPolylineMeters(points: List<RoutePoint>, lat: Double, lon: Double): Double {
+        if (points.isEmpty()) return Double.MAX_VALUE
+        if (points.size == 1) return distanceMeters(lat, lon, points[0].latitude, points[0].longitude)
+        val mPerLat = 111320.0
+        val mPerLon = 111320.0 * cos(Math.toRadians(lat)).coerceAtLeast(0.1)
+        var best = Double.MAX_VALUE
+        for (i in 0 until points.size - 1) {
+            val ax = (points[i].longitude - lon) * mPerLon
+            val ay = (points[i].latitude - lat) * mPerLat
+            val dx = (points[i + 1].longitude - points[i].longitude) * mPerLon
+            val dy = (points[i + 1].latitude - points[i].latitude) * mPerLat
+            val len2 = dx * dx + dy * dy
+            val t = if (len2 <= 1e-6) 0.0 else (-(ax * dx + ay * dy) / len2).coerceIn(0.0, 1.0)
+            val off = hypot(ax + dx * t, ay + dy * t)
+            if (off < best) best = off
+        }
+        return best
     }
 
     fun distanceMeters(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
