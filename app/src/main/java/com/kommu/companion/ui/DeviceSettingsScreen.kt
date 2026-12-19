@@ -1,0 +1,958 @@
+package com.kommu.companion.ui
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import com.kommu.companion.ble.BleConnectionStatus
+import com.kommu.companion.ble.GithubBranchClient
+import com.kommu.companion.ble.Ka2Repository
+import com.kommu.companion.ble.RepoBranchInfo
+import com.kommu.companion.ble.SafetyCheckResult
+import kotlinx.coroutines.launch
+
+private data class OptionHelp(
+    val key: String,
+    val title: String,
+    val technical: String,
+    val beforeOff: String,
+    val afterOn: String,
+)
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun DeviceSettingsScreen(repo: Ka2Repository) {
+    val bleStatus by repo.ble.status.collectAsState()
+    val scanned by repo.ble.scannedDevices.collectAsState()
+    val bleError by repo.ble.lastError.collectAsState()
+    val dev by repo.deviceState.collectAsState()
+
+    val scope = rememberCoroutineScope()
+    var expandedSection by remember { mutableStateOf("toggles") }
+    var wifiDialogSsid by remember { mutableStateOf<String?>(null) }
+    var wifiPassword by remember { mutableStateOf("") }
+    var confirmAction by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
+
+    var repoInput by remember { mutableStateOf("kommuai/bukapilot") }
+    var branchInput by remember(dev.updaterTargetBranch) { mutableStateOf(dev.updaterTargetBranch) }
+    var branches by remember { mutableStateOf<List<RepoBranchInfo>>(emptyList()) }
+    var branchesLoading by remember { mutableStateOf(false) }
+    var branchError by remember { mutableStateOf<String?>(null) }
+    var safetyChecking by remember { mutableStateOf(false) }
+    var safetyDialog by remember { mutableStateOf<Pair<String, SafetyCheckResult>?>(null) }
+    var showRebootDialog by remember { mutableStateOf(false) }
+    var rebootSawDisconnect by remember { mutableStateOf(false) }
+    var helpDialog by remember { mutableStateOf<OptionHelp?>(null) }
+
+    val isConnected = bleStatus == BleConnectionStatus.CONNECTED
+
+    LaunchedEffect(showRebootDialog, bleStatus) {
+        if (showRebootDialog) {
+            if (bleStatus != BleConnectionStatus.CONNECTED) {
+                rebootSawDisconnect = true
+            } else if (rebootSawDisconnect && bleStatus == BleConnectionStatus.CONNECTED) {
+                showRebootDialog = false
+                rebootSawDisconnect = false
+            }
+        }
+    }
+    var githubUserInput by remember(dev.githubUsername) { mutableStateOf(dev.githubUsername) }
+    var githubKeyInput by remember { mutableStateOf("") }
+    var apnInput by remember(dev.gsmApn) { mutableStateOf(dev.gsmApn) }
+    var offsetVal by remember(dev.drivePathOffset) {
+        val parsed = dev.drivePathOffset.toDoubleOrNull() ?: 0.0
+        mutableDoubleStateOf(parsed.coerceIn(-0.25, 0.25))
+    }
+    var carSearch by remember { mutableStateOf("") }
+
+    val toggleOptions = listOf(
+        OptionHelp(
+            key = "OpenpilotEnabledToggle",
+            title = "KommuAssist Enabled",
+            technical = "Master engagement gate (OpenpilotEnabledToggle). Enables selfdrived lateral/longitudinal control when cruise/ACC is activated.",
+            beforeOff = "OFF: KA2 only logs/displays alerts; pressing cruise will NOT engage steering or speed control.",
+            afterOn = "ON: Pressing cruise engages full KommuAssist lane-keeping and speed control.",
+        ),
+        OptionHelp(
+            key = "IsLdwEnabled",
+            title = "Lane Departure Warning",
+            technical = "Enables visual + audio lane departure warnings (IsLdwEnabled) when drifting over lane lines without a blinker.",
+            beforeOff = "OFF: No lane drift alerts when driving manually.",
+            afterOn = "ON: KA2 warns you if you drift out of your lane without signaling.",
+        ),
+        OptionHelp(
+            key = "IsAlcEnabled",
+            title = "Auto Lane Change",
+            technical = "Allows assisted lane changes (IsAlcEnabled) via blinker + light steering-wheel confirmation above minimum speed.",
+            beforeOff = "OFF: Signaling disengages/pauses lateral steering until you finish changing lanes manually.",
+            afterOn = "ON: Turn on your blinker and gently nudge the wheel; KA2 smoothly steers into the next lane.",
+        ),
+        OptionHelp(
+            key = "QuietMode",
+            title = "Quiet Mode",
+            technical = "Suppresses non-critical audible chimes and voice prompts (QuietMode) while keeping critical safety alerts active.",
+            beforeOff = "OFF: KA2 plays normal engagement/disengagement chimes and alerts.",
+            afterOn = "ON: Silent cabin for normal engage/disengage; only urgent take-over warnings sound.",
+        ),
+        OptionHelp(
+            key = "ConditionalExperimentalMode",
+            title = "Conditional Experimental",
+            technical = "Dynamically switches longitudinal planner into vision-based Experimental Mode at low speeds, traffic lights, or curves.",
+            beforeOff = "OFF: Uses standard highway ACC/cruise following logic all the time.",
+            afterOn = "ON: Automatically slows for red lights, stop signs, and sharp corners when appropriate.",
+        ),
+        OptionHelp(
+            key = "RecordFront",
+            title = "Record Driver Camera",
+            technical = "Saves driver-facing camera video segments (RecordFront) alongside road camera logs on /data/media.",
+            beforeOff = "OFF: Driver camera still monitors attention in real time, but video is NOT saved to storage.",
+            afterOn = "ON: Saves interior driver-camera footage to SD card (uses extra storage).",
+        ),
+        OptionHelp(
+            key = "NavDesiresAllowed",
+            title = "Nav Lane Desires",
+            technical = "Allows navigationd/nav_desire.py to emit turnLeft/turnRight desires at upcoming intersections with blinker confirmation.",
+            beforeOff = "OFF: Navigation only shows directions; KA2 ignores map turns.",
+            afterOn = "ON: At a junction on your route, signaling lets KA2 assist with the turn.",
+        ),
+        OptionHelp(
+            key = "NavLongitudinalAllowed",
+            title = "Nav Longitudinal",
+            technical = "Allows nav_longitudinal.py to cap/reduce target cruise speed ahead of sharp route turns and exits.",
+            beforeOff = "OFF: KA2 holds your set cruise speed even when approaching a sharp exit ramp.",
+            afterOn = "ON: KA2 gently slows down ahead of upcoming highway exits or sharp turns on your route.",
+        ),
+        OptionHelp(
+            key = "NavLanePositioningAllowed",
+            title = "Nav Lane Positioning",
+            technical = "Allows nav_desire.py to emit keepLeft/keepRight desires on slightLeft/slightRight highway forks with steering confirmation.",
+            beforeOff = "OFF: You must manually steer into highway fork/exit lanes.",
+            afterOn = "ON: Approaching a highway fork/exit, a light wheel nudge lets KA2 bias toward the exit lane.",
+        ),
+    )
+
+    val sshHelp = OptionHelp(
+        key = "SshEnabled",
+        title = "SSH Enabled",
+        technical = "Enables OpenSSH daemon (sshd) on KA2 port 22 using authorized keys from GithubSshKeys.",
+        beforeOff = "OFF: Remote SSH login to KA2 is blocked.",
+        afterOn = "ON: You can SSH into KA2 over Wi-Fi/USB for debugging and custom updates.",
+    )
+    val drivePathOffsetHelp = OptionHelp(
+        key = "DrivePathOffset",
+        title = "Drive Path Offset",
+        technical = "Lateral warp offset in modeld.py (-0.25 m to +0.25 m in 0.05 m steps, default 0.0). Shifts the vision lane-centering target.",
+        beforeOff = "0.0 (Default): KA2 aims for the exact center of the lane.",
+        afterOn = "Non-zero (-0.25 to +0.25): Shifts lane position slightly left/right to compensate for off-center mounting or hugging.",
+    )
+    val gsmApnHelp = OptionHelp(
+        key = "GsmApn",
+        title = "GSM / Cellular APN",
+        technical = "Configures cellular data Access Point Name (APN) in NetworkManager for KA2's built-in SIM/eSIM.",
+        beforeOff = "Default / Auto: Uses carrier auto-detected APN.",
+        afterOn = "Custom APN: Forces KA2's SIM to use your telco's specific APN string (e.g. celcom3g, unifi, maxis).",
+    )
+    val carNameHelp = OptionHelp(
+        key = "CarName",
+        title = "Car Model Override",
+        technical = "Sets CarName param to force a specific vehicle platform fingerprint instead of auto-fingerprinting over CAN.",
+        beforeOff = "Auto: KA2 detects your car model automatically from CAN bus.",
+        afterOn = "Manual Model: Forces KA2 to load that exact car's steering/ACC tuning.",
+    )
+    val updatesHelp = OptionHelp(
+        key = "UpdaterTargetBranch",
+        title = "Software Updates & Branch",
+        technical = "Controls system/updated/updated.py target git branch on KA2's origin remote and triggers check/fetch/install.",
+        beforeOff = "No update: KA2 stays on its current version/branch.",
+        afterOn = "Updated: Downloads new code directly onto KA2 over Wi-Fi, then installs on reboot.",
+    )
+    val wifiHotspotHelp = OptionHelp(
+        key = "Hotspot",
+        title = "Wi-Fi & Hotspot",
+        technical = "Manages wlan0 via nmcli on KA2 (connect/forget Wi-Fi networks or broadcast KA2's local Wi-Fi hotspot).",
+        beforeOff = "Hotspot OFF: KA2 connects to your home/phone Wi-Fi for internet.",
+        afterOn = "Hotspot ON: KA2 creates its own Wi-Fi network for fast local dashcam/HTTP access.",
+    )
+    val githubSshHelp = OptionHelp(
+        key = "GithubUsername / GithubSshKeys",
+        title = "GitHub SSH Keys",
+        technical = "Stores GithubUsername and SSH public keys so KA2 authorizes your key in ~/.ssh/authorized_keys.",
+        beforeOff = "Empty: Only pre-installed keys can SSH into KA2.",
+        afterOn = "Configured: Your MacBook/PC can SSH into KA2 without a password.",
+    )
+    val systemHelp = OptionHelp(
+        key = "System Maintenance",
+        title = "System & Maintenance Actions",
+        technical = "Use Phone GPS sets NavLocationSource='phone'. Reset Calib clears LiveParameters/CalibrationParams. Format SD formats /data/media.",
+        beforeOff = "Normal: KA2 keeps existing calibration, dashcam videos, and default GPS.",
+        afterOn = "Reset Calib requires a short straight drive to recalibrate; Format SD permanently erases driving clips.",
+    )
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        item {
+            Text("KA2 Device & BLE", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        }
+
+        // BLE Connection Card
+        item {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Status: $bleStatus", fontWeight = FontWeight.SemiBold)
+                    bleError?.let { Text(it, color = Color(0xFFFCA5A5)) }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = { repo.ble.startScan() }) {
+                            Text(if (bleStatus == BleConnectionStatus.SCANNING) "Scanning..." else "Scan KA2")
+                        }
+                        if (bleStatus == BleConnectionStatus.CONNECTED || bleStatus == BleConnectionStatus.CONNECTING) {
+                            OutlinedButton(onClick = { repo.ble.disconnect() }) {
+                                Text("Disconnect")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (scanned.isNotEmpty() && bleStatus != BleConnectionStatus.CONNECTED) {
+            items(scanned) { d ->
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { repo.ble.connect(d.address) }
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column {
+                            Text(d.name, fontWeight = FontWeight.SemiBold)
+                            Text(d.address, style = MaterialTheme.typography.bodySmall, color = Color(0xFF9CA3AF))
+                        }
+                        Text("${d.rssi} dBm", color = Color(0xFF4ADE80))
+                    }
+                }
+            }
+        }
+
+        if (dev.dongleId.isNotBlank()) {
+            // Device Summary (dimmed when disconnected)
+            item {
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .alpha(if (isConnected) 1f else 0.45f)
+                ) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = if (isConnected) "Dongle ID: ${dev.dongleId}" else "Dongle ID: ${dev.dongleId} (Offline — Last Known)",
+                            fontWeight = FontWeight.Bold,
+                            color = if (isConnected) Color.White else Color(0xFFFCA5A5),
+                        )
+                        Text("Version: ${dev.currentVersion} (${dev.gitCommit}) • OS ${dev.osVersion}")
+                        Text("Car: ${dev.carName.ifBlank { "Auto" }} • State: ${dev.state}")
+                        Text("Wi-Fi: ${dev.activeWlanSsid.ifBlank { "None" }} (${dev.localIp}) • Net: ${dev.networkType}")
+                        Text("SIM: ${dev.simStatus.ifBlank { "-" }} • Storage/Upload: ${dev.remainingDataUpload}")
+                    }
+                }
+            }
+
+            // 1. Driving & Navigation Toggles
+            item {
+                ExpandableSection(
+                    title = "Driving & Navigation Toggles",
+                    subtitle = "Hold any option (or tap ⓘ) for full guide",
+                    expanded = expandedSection == "toggles",
+                    enabled = isConnected,
+                    onToggle = { expandedSection = if (expandedSection == "toggles") "" else "toggles" },
+                ) {
+                    toggleOptions.forEach { opt ->
+                        val checked = dev.toggles[opt.key] ?: false
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .combinedClickable(
+                                    onClick = {},
+                                    onLongClick = { helpDialog = opt },
+                                )
+                                .padding(vertical = 4.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(opt.title, modifier = Modifier.weight(1f, fill = false))
+                                IconButton(
+                                    onClick = { helpDialog = opt },
+                                    modifier = Modifier.size(32.dp),
+                                ) {
+                                    Icon(
+                                        Icons.Default.Info,
+                                        contentDescription = "Info for ${opt.title}",
+                                        tint = Color(0xFF9CA3AF),
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
+                            }
+                            Switch(checked = checked, enabled = isConnected, onCheckedChange = { repo.setToggle(opt.key, it) })
+                        }
+                        HorizontalDivider(color = Color(0xFF262C3A))
+                    }
+                }
+            }
+
+            // 2. Software Updates & Branch (with Anti-Brick Safety Gate)
+            item {
+                ExpandableSection(
+                    title = "Software Updates & Branch",
+                    subtitle = "Branch: ${dev.updaterTargetBranch.ifBlank { "-" }} • ${dev.updaterState.ifBlank { "idle" }}",
+                    expanded = expandedSection == "updates",
+                    enabled = isConnected,
+                    onHelp = { helpDialog = updatesHelp },
+                    onToggle = { expandedSection = if (expandedSection == "updates") "" else "updates" },
+                ) {
+                    val updaterStateLower = dev.updaterState.lowercase()
+                    val isBusy = updaterStateLower.contains("download") ||
+                        updaterStateLower.contains("fetch") ||
+                        updaterStateLower.contains("check") ||
+                        updaterStateLower.contains("install")
+                    val updateReady = dev.toggles["UpdateAvailable"] == true
+                    val fetchReady = dev.toggles["UpdaterFetchAvailable"] == true
+
+                    val statusBannerText = when {
+                        updaterStateLower.contains("download") || updaterStateLower.contains("fetch") ->
+                            "KA2 is downloading the update on-device (over KA2 Wi-Fi). Keep KA2 powered on..."
+                        updaterStateLower.contains("check") ->
+                            "KA2 is checking for updates..."
+                        updateReady ->
+                            "Update downloaded on KA2! Safe to tap Install & Reboot now."
+                        fetchReady ->
+                            "New update found on GitHub. Tap Fetch to download it onto KA2."
+                        else ->
+                            "Up to date on '${dev.updaterTargetBranch.ifBlank { "-" }}' (updates download directly on KA2)."
+                    }
+
+                    Text(
+                        text = statusBannerText,
+                        color = when {
+                            updateReady -> Color(0xFF4ADE80)
+                            isBusy -> Color(0xFFFDE68A)
+                            else -> Color(0xFFD1D5DB)
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    if (isBusy) {
+                        Spacer(Modifier.height(6.dp))
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    }
+                    if (dev.lastUpdateTime.isNotBlank()) {
+                        Spacer(Modifier.height(4.dp))
+                        Text("Last Update: ${dev.lastUpdateTime} (Failures: ${dev.updateFailedCount.ifBlank { "0" }})", style = MaterialTheme.typography.bodySmall)
+                    }
+                    if (!dev.isOffroad) {
+                        Text("Updates disabled while vehicle is ON-ROAD.", color = Color(0xFFFCA5A5), style = MaterialTheme.typography.bodySmall)
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { repo.updateAction("check") }, enabled = dev.isOffroad && !isBusy) { Text("1. Check") }
+                        OutlinedButton(onClick = { repo.updateAction("fetch") }, enabled = dev.isOffroad && !isBusy) { Text("2. Fetch") }
+                        Button(
+                            onClick = {
+                                confirmAction = "Install update and reboot KA2? Keep USB-C power connected." to {
+                                    repo.updateAction("install")
+                                    rebootSawDisconnect = false
+                                    showRebootDialog = true
+                                }
+                            },
+                            enabled = isConnected && dev.isOffroad && updateReady && !isBusy,
+                        ) { Text("3. Install") }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    OutlinedTextField(
+                        value = repoInput,
+                        onValueChange = { repoInput = it },
+                        label = { Text("GitHub Repo (owner/repo)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        AssistChip(onClick = { repoInput = "kommuai/bukapilot" }, label = { Text("kommuai") })
+                        AssistChip(onClick = { repoInput = "bizzkoot/bukapilot" }, label = { Text("bizzkoot") })
+                        Spacer(Modifier.weight(1f))
+                        Button(
+                            onClick = {
+                                scope.launch {
+                                    branchesLoading = true
+                                    branchError = null
+                                    GithubBranchClient.fetchBranchesSorted(repoInput)
+                                        .onSuccess { branches = it }
+                                        .onFailure { branchError = it.message ?: "Failed to fetch branches" }
+                                    branchesLoading = false
+                                }
+                            },
+                            enabled = !branchesLoading && repoInput.isNotBlank(),
+                        ) { Text(if (branchesLoading) "Fetching..." else "Fetch Branches") }
+                    }
+                    branchError?.let { Text(it, color = Color(0xFFFCA5A5), style = MaterialTheme.typography.bodySmall) }
+
+                    if (branches.isNotEmpty()) {
+                        Spacer(Modifier.height(8.dp))
+                        Text("Branches (newest commit first):", style = MaterialTheme.typography.labelMedium, color = Color(0xFF93C5FD))
+                        branches.take(15).forEach { b ->
+                            val isCurrent = b.name == dev.updaterTargetBranch
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { branchInput = b.name }
+                                    .padding(vertical = 6.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Text(
+                                        text = if (isCurrent) "${b.name} (active)" else b.name,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (b.name == branchInput) Color(0xFF4ADE80) else Color.White,
+                                    )
+                                    Text(
+                                        text = "${b.commitDateIso.take(10)} • ${b.shortSha}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = Color(0xFF9CA3AF),
+                                    )
+                                }
+                                if (b.commitMessage.isNotBlank()) {
+                                    Text(b.commitMessage, style = MaterialTheme.typography.bodySmall, color = Color(0xFF9CA3AF))
+                                }
+                            }
+                            HorizontalDivider(color = Color(0xFF262C3A))
+                        }
+                    }
+
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = branchInput,
+                        onValueChange = { branchInput = it },
+                        label = { Text("Selected Target Branch") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Button(
+                        onClick = {
+                            val b = branchInput.trim()
+                            if (b.isNotEmpty()) {
+                                scope.launch {
+                                    safetyChecking = true
+                                    val res = GithubBranchClient.runAntiBrickSafetyCheck(repoInput, b, dev)
+                                    safetyChecking = false
+                                    safetyDialog = b to res
+                                }
+                            }
+                        },
+                        enabled = !safetyChecking && branchInput.isNotBlank(),
+                    ) { Text(if (safetyChecking) "Running Safety Check..." else "Verify & Switch Branch") }
+                }
+            }
+
+            // 3. Vehicle & Drive Config
+            item {
+                ExpandableSection(
+                    title = "Vehicle & Drive Config",
+                    subtitle = dev.carName.ifBlank { "Auto" },
+                    expanded = expandedSection == "vehicle",
+                    enabled = isConnected,
+                    onHelp = { helpDialog = carNameHelp },
+                    onToggle = { expandedSection = if (expandedSection == "vehicle") "" else "vehicle" },
+                ) {
+                    // Visual - | + Drive Path Offset (-0.25 m to +0.25 m, 0.01 & 0.05 bumps)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "Drive Path Offset: %+.2f m".format(offsetVal).replace("+0.00", "0.00"),
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        HelpIconButton(drivePathOffsetHelp) { helpDialog = it }
+                    }
+                    // Visual lane track with movable | marker
+                    BoxWithConstraints(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(36.dp)
+                            .background(Color(0xFF0B1320), RoundedCornerShape(8.dp)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        val trackWidth = maxWidth
+                        val fraction = ((offsetVal + 0.25) / 0.50).toFloat().coerceIn(0f, 1f)
+                        Box(
+                            modifier = Modifier
+                                .width(2.dp)
+                                .height(14.dp)
+                                .background(Color(0xFF374151))
+                        )
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.CenterStart)
+                                .offset(x = (trackWidth - 6.dp) * fraction)
+                                .width(6.dp)
+                                .height(26.dp)
+                                .background(Color(0xFF4ADE80), RoundedCornerShape(3.dp))
+                        )
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    val bumpOffset: (Double) -> Unit = { delta ->
+                        val next = kotlin.math.round(((offsetVal + delta).coerceIn(-0.25, 0.25)) * 100.0) / 100.0
+                        offsetVal = next
+                        val str = if (next == 0.0) "0.0" else "%.2f".format(next)
+                        repo.saveConfig(mapOf("DrivePathOffset" to str))
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutlinedButton(
+                            onClick = { bumpOffset(-0.05) },
+                            enabled = isConnected && offsetVal > -0.249,
+                            modifier = Modifier.weight(1f),
+                        ) { Text("-0.05 m", fontWeight = FontWeight.Bold) }
+                        OutlinedButton(
+                            onClick = { bumpOffset(0.05) },
+                            enabled = isConnected && offsetVal < 0.249,
+                            modifier = Modifier.weight(1f),
+                        ) { Text("+0.05 m", fontWeight = FontWeight.Bold) }
+                    }
+                    Text(
+                        text = "KA2 adjusts in 0.05 m increments (-0.25 m to +0.25 m).",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color(0xFF9CA3AF),
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("Left (-0.25m)", style = MaterialTheme.typography.labelSmall, color = Color(0xFF9CA3AF))
+                        TextButton(
+                            onClick = {
+                                offsetVal = 0.0
+                                repo.saveConfig(mapOf("DrivePathOffset" to "0.0"))
+                            },
+                            enabled = isConnected && offsetVal != 0.0,
+                        ) { Text("Center (0.0)") }
+                        Text("Right (+0.25m)", style = MaterialTheme.typography.labelSmall, color = Color(0xFF9CA3AF))
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        OutlinedTextField(
+                            value = apnInput,
+                            onValueChange = { apnInput = it },
+                            label = { Text("GSM / Cellular APN") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                        HelpIconButton(gsmApnHelp) { helpDialog = it }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Button(onClick = {
+                        if (apnInput.isNotBlank()) {
+                            repo.saveConfig(mapOf("GsmApn" to apnInput.trim()))
+                        }
+                    }, enabled = isConnected) { Text("Save APN") }
+
+                    if (dev.carNames.isNotEmpty()) {
+                        Spacer(Modifier.height(10.dp))
+                        OutlinedTextField(
+                            value = carSearch,
+                            onValueChange = { carSearch = it },
+                            label = { Text("Filter Car Model (${dev.carNames.size} supported)") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        val filtered = dev.carNames.filter {
+                            carSearch.isBlank() || it.contains(carSearch, ignoreCase = true)
+                        }.take(12)
+                        filtered.forEach { car ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { repo.saveConfig(mapOf("CarName" to car)) }
+                                    .padding(vertical = 6.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(car, color = if (car == dev.carName) Color(0xFF4ADE80) else Color.White)
+                                if (car == dev.carName) Text("Selected", color = Color(0xFF4ADE80))
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 4. Wi-Fi & Hotspot
+            item {
+                ExpandableSection(
+                    title = "Wi-Fi & Hotspot",
+                    subtitle = dev.activeWlanSsid.ifBlank { "Disconnected" },
+                    expanded = expandedSection == "wifi",
+                    enabled = isConnected,
+                    onHelp = { helpDialog = wifiHotspotHelp },
+                    onToggle = { expandedSection = if (expandedSection == "wifi") "" else "wifi" },
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = { repo.scanWifi() }) { Text("Scan Wi-Fi") }
+                        OutlinedButton(onClick = { repo.setHotspot(!dev.hotspotEnabled) }) {
+                            Text(if (dev.hotspotEnabled) "Disable Hotspot" else "Enable Hotspot")
+                        }
+                    }
+                    if (dev.hotspotEnabled && dev.hotspotIp.isNotBlank()) {
+                        Text("Hotspot IP: ${dev.hotspotIp}", style = MaterialTheme.typography.bodySmall)
+                    }
+                    dev.wifiList.forEach { net ->
+                        val ssid = (net["ssid"] as? String).orEmpty()
+                        if (ssid.isNotBlank()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 6.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(ssid, modifier = Modifier.weight(1f))
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    TextButton(onClick = {
+                                        wifiPassword = ""
+                                        wifiDialogSsid = ssid
+                                    }) { Text("Connect") }
+                                    TextButton(onClick = { repo.forgetWifi(ssid) }) { Text("Forget") }
+                                }
+                            }
+                            HorizontalDivider(color = Color(0xFF262C3A))
+                        }
+                    }
+                }
+            }
+
+            // 5. SSH & GitHub Keys
+            item {
+                ExpandableSection(
+                    title = "SSH & GitHub Keys",
+                    subtitle = "SSH: ${if (dev.toggles["SshEnabled"] == true) "On" else "Off"} • ${dev.githubUsername.ifBlank { "No GitHub user" }}",
+                    expanded = expandedSection == "ssh",
+                    enabled = isConnected,
+                    onHelp = { helpDialog = githubSshHelp },
+                    onToggle = { expandedSection = if (expandedSection == "ssh") "" else "ssh" },
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .combinedClickable(onClick = {}, onLongClick = { helpDialog = sshHelp }),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("SSH Enabled")
+                            IconButton(onClick = { helpDialog = sshHelp }, modifier = Modifier.size(32.dp)) {
+                                Icon(Icons.Default.Info, contentDescription = "SSH Info", tint = Color(0xFF9CA3AF), modifier = Modifier.size(16.dp))
+                            }
+                        }
+                        Switch(
+                            checked = dev.toggles["SshEnabled"] ?: false,
+                            enabled = isConnected,
+                            onCheckedChange = { repo.setToggle("SshEnabled", it) },
+                        )
+                    }
+                    OutlinedTextField(
+                        value = githubUserInput,
+                        onValueChange = { githubUserInput = it },
+                        label = { Text("GitHub Username") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    OutlinedTextField(
+                        value = githubKeyInput,
+                        onValueChange = { githubKeyInput = it },
+                        label = { Text("SSH Public Key (optional)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Button(
+                        onClick = { repo.setGithubSsh(githubUserInput.trim(), githubKeyInput.trim()) },
+                        enabled = githubUserInput.isNotBlank(),
+                    ) { Text("Save GitHub SSH") }
+                }
+            }
+
+            // 6. System & Maintenance
+            item {
+                ExpandableSection(
+                    title = "System & Maintenance",
+                    expanded = expandedSection == "system",
+                    enabled = isConnected,
+                    onHelp = { helpDialog = systemHelp },
+                    onToggle = { expandedSection = if (expandedSection == "system") "" else "system" },
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { repo.setNavLocationSource("phone") }) { Text("Use Phone GPS") }
+                        OutlinedButton(onClick = { repo.remoteSupport() }) { Text("Remote Support") }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = {
+                            confirmAction = "Reset steering/camera calibration?" to { repo.resetCalibration() }
+                        }) { Text("Reset Calib") }
+                        OutlinedButton(
+                            onClick = {
+                                confirmAction = "Format SD card? All driving videos will be erased." to { repo.formatSd() }
+                            },
+                            enabled = dev.isOffroad,
+                        ) { Text("Format SD") }
+                        Button(onClick = {
+                            confirmAction = "Reboot KA2 now?" to {
+                                repo.reboot()
+                                rebootSawDisconnect = false
+                                showRebootDialog = true
+                            }
+                        }, enabled = isConnected) { Text("Reboot") }
+                    }
+                    if (dev.supportTunnelOutput.isNotBlank()) {
+                        Spacer(Modifier.height(8.dp))
+                        Text("Support Output: ${dev.supportTunnelOutput}", style = MaterialTheme.typography.bodySmall, color = Color(0xFF93C5FD))
+                    }
+                }
+            }
+        }
+    }
+
+    wifiDialogSsid?.let { ssid ->
+        AlertDialog(
+            onDismissRequest = { wifiDialogSsid = null },
+            title = { Text("Connect to $ssid") },
+            text = {
+                OutlinedTextField(
+                    value = wifiPassword,
+                    onValueChange = { wifiPassword = it },
+                    label = { Text("Wi-Fi Password") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    singleLine = true,
+                )
+            },
+            confirmButton = {
+                Button(onClick = {
+                    repo.connectWifi(ssid, wifiPassword)
+                    wifiDialogSsid = null
+                }) { Text("Connect") }
+            },
+            dismissButton = {
+                TextButton(onClick = { wifiDialogSsid = null }) { Text("Cancel") }
+            },
+        )
+    }
+
+    confirmAction?.let { (message, action) ->
+        AlertDialog(
+            onDismissRequest = { confirmAction = null },
+            title = { Text("Confirm Action") },
+            text = { Text(message) },
+            confirmButton = {
+                Button(onClick = {
+                    action()
+                    confirmAction = null
+                }) { Text("Confirm") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmAction = null }) { Text("Cancel") }
+            },
+        )
+    }
+
+    safetyDialog?.let { (branch, res) ->
+        AlertDialog(
+            onDismissRequest = { safetyDialog = null },
+            title = { Text("Anti-Brick Safety Check: $branch") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("AGNOS Target: ${res.agnosVersion ?: "unknown"} (KA2: ${dev.osVersion.ifBlank { "?" }})")
+                    Text("Prebuilt marker: ${if (res.hasPrebuilt) "Present (fast update)" else "Missing (on-device compile required)"}")
+                    res.blockers.forEach { b ->
+                        Text("BLOCKED: $b", color = Color(0xFFFCA5A5), fontWeight = FontWeight.Bold)
+                    }
+                    res.warnings.forEach { w ->
+                        Text("WARNING: $w", color = Color(0xFFFDE68A))
+                    }
+                    if (res.passed && res.warnings.isEmpty()) {
+                        Text("All safety checks passed. Keep USB-C power connected during update.", color = Color(0xFF4ADE80))
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        repo.changeTargetBranch(branch)
+                        safetyDialog = null
+                    },
+                    enabled = res.passed,
+                ) { Text("Switch to $branch") }
+            },
+            dismissButton = {
+                TextButton(onClick = { safetyDialog = null }) { Text("Cancel") }
+            },
+        )
+    }
+    helpDialog?.let { h ->
+        AlertDialog(
+            onDismissRequest = { helpDialog = null },
+            title = {
+                Column {
+                    Text(h.title, fontWeight = FontWeight.Bold)
+                    Text(h.key, style = MaterialTheme.typography.labelSmall, color = Color(0xFF93C5FD))
+                }
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Technical:", fontWeight = FontWeight.SemiBold, color = Color(0xFF93C5FD))
+                    Text(h.technical, style = MaterialTheme.typography.bodySmall)
+                    HorizontalDivider(color = Color(0xFF262C3A))
+                    Text("In Plain Words (Before vs. After):", fontWeight = FontWeight.SemiBold, color = Color(0xFF4ADE80))
+                    Text("• ${h.beforeOff}", style = MaterialTheme.typography.bodySmall, color = Color(0xFFFCA5A5))
+                    Text("• ${h.afterOn}", style = MaterialTheme.typography.bodySmall, color = Color(0xFFA7F3D0))
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { helpDialog = null }) { Text("Got it") }
+            },
+        )
+    }
+
+    if (showRebootDialog) {
+        AlertDialog(
+            onDismissRequest = { showRebootDialog = false },
+            title = { Text("KA2 Rebooting & Auto-Reconnecting") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = when (bleStatus) {
+                            BleConnectionStatus.CONNECTED -> "Connected to KA2!"
+                            BleConnectionStatus.CONNECTING -> "Searching & reconnecting to KA2..."
+                            else -> "KA2 is rebooting. App will auto-reconnect every 5s..."
+                        },
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (bleStatus == BleConnectionStatus.CONNECTED) Color(0xFF4ADE80) else Color(0xFFFDE68A),
+                    )
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    Spacer(Modifier.height(4.dp))
+                    Text("KA2 Status LED Guide:", fontWeight = FontWeight.Bold)
+                    Text("• YELLOW (solid): Booting / services starting up", color = Color(0xFFFDE68A), style = MaterialTheme.typography.bodySmall)
+                    Text("• BLUE (solid): Boot finished — Ready / Standby", color = Color(0xFF93C5FD), style = MaterialTheme.typography.bodySmall)
+                    Text("• GREEN (solid): Engaged / Active driving", color = Color(0xFF4ADE80), style = MaterialTheme.typography.bodySmall)
+                    Text("• RED (solid/blink): Critical fault or boot/hardware error", color = Color(0xFFFCA5A5), style = MaterialTheme.typography.bodySmall)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showRebootDialog = false }) { Text("Hide") }
+            },
+        )
+    }
+}
+
+@Composable
+private fun HelpIconButton(help: OptionHelp, onShow: (OptionHelp) -> Unit) {
+    IconButton(onClick = { onShow(help) }, modifier = Modifier.size(32.dp)) {
+        Icon(
+            Icons.Default.Info,
+            contentDescription = "Info for ${help.title}",
+            tint = Color(0xFF9CA3AF),
+            modifier = Modifier.size(16.dp),
+        )
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun ExpandableSection(
+    title: String,
+    subtitle: String = "",
+    expanded: Boolean,
+    enabled: Boolean = true,
+    onHelp: (() -> Unit)? = null,
+    onToggle: () -> Unit,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .alpha(if (enabled) 1f else 0.45f)
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .combinedClickable(
+                        enabled = enabled,
+                        onClick = { onToggle() },
+                        onLongClick = { onHelp?.invoke() },
+                    ),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(title, fontWeight = FontWeight.Bold)
+                    if (subtitle.isNotBlank()) {
+                        Text(subtitle, style = MaterialTheme.typography.bodySmall, color = Color(0xFF9CA3AF))
+                    }
+                }
+                if (onHelp != null) {
+                    IconButton(onClick = onHelp, modifier = Modifier.size(32.dp)) {
+                        Icon(
+                            Icons.Default.Info,
+                            contentDescription = "Info for $title",
+                            tint = Color(0xFF9CA3AF),
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                }
+                Icon(
+                    imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                    contentDescription = null,
+                )
+            }
+            AnimatedVisibility(visible = expanded) {
+                Column(modifier = Modifier.padding(top = 10.dp), content = content)
+            }
+        }
+    }
+}

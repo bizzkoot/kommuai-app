@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Left curved lane boundary (electric sky blue) -->
+    <path
+        android:pathData="M23,79 Q39,63 44.5,43 L47,43 Q42,63 31,79 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="35"
+                android:startY="43"
+                android:endX="35"
+                android:endY="79">
+                <item android:offset="0.0" android:color="#93C5FD" />
+                <item android:offset="1.0" android:color="#3B82F6" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Right curved lane boundary (electric sky blue) -->
+    <path
+        android:pathData="M85,79 Q69,63 63.5,43 L61,43 Q66,63 77,79 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="73"
+                android:startY="43"
+                android:endX="73"
+                android:endY="79">
+                <item android:offset="0.0" android:color="#93C5FD" />
+                <item android:offset="1.0" android:color="#3B82F6" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Center perspective highway path (emerald green) -->
+    <path
+        android:pathData="M54,39 L58.5,41.5 L70,79 L38,79 L49.5,41.5 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="54"
+                android:startY="39"
+                android:endX="54"
+                android:endY="79">
+                <item android:offset="0.0" android:color="#6EE7B7" />
+                <item android:offset="0.45" android:color="#4ADE80" />
+                <item android:offset="1.0" android:color="#16A34A" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Apex navigation chevron: left facet -->
+    <path
+        android:fillColor="#6EE7B7"
+        android:pathData="M54,24 L41,41 L54,36.5 Z" />
+
+    <!-- Apex navigation chevron: right facet -->
+    <path
+        android:fillColor="#22C55E"
+        android:pathData="M54,24 L67,41 L54,36.5 Z" />
+
+</vector>

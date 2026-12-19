@@ -1,0 +1,642 @@
+package com.kommu.companion.ble
+
+import android.util.Base64
+import com.kommu.companion.logs.DriveLogEntry
+import com.kommu.companion.logs.DriveLogPoint
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.*
+import java.security.MessageDigest
+import java.util.UUID
+
+data class Ka2DeviceState(
+    val dongleId: String = "",
+    val currentVersion: String = "",
+    val osVersion: String = "",
+    val gitCommit: String = "",
+    val state: String = "",
+    val isOffroad: Boolean = true,
+    val isMetric: Boolean = true,
+    val localIp: String = "",
+    val activeWlanSsid: String = "",
+    val hotspotEnabled: Boolean = false,
+    val hotspotIp: String = "",
+    val networkType: String = "",
+    val simStatus: String = "",
+    val remainingDataUpload: String = "",
+    val carName: String = "",
+    val carNames: List<String> = emptyList(),
+    val toggles: Map<String, Boolean> = emptyMap(),
+    val navStatus: String = "idle",
+    val navActive: Boolean = false,
+    val navStopCount: Int = 0,
+    val navRouteRequest: Map<String, Any?>? = null,
+    val wifiList: List<Map<String, Any?>> = emptyList(),
+    val updaterTargetBranch: String = "",
+    val updaterState: String = "",
+    val updateFailedCount: String = "",
+    val lastUpdateTime: String = "",
+    val githubUsername: String = "",
+    val gsmApn: String = "",
+    val drivePathOffset: String = "",
+    val featuresPackage: String = "",
+    val supportTunnelOutput: String = "",
+)
+
+data class Ka2NavBanner(
+    val primary: String = "",
+    val secondary: String = "",
+    val maneuverDistanceM: Double = 0.0,
+    val distanceRemainingM: Double = 0.0,
+    val maneuverType: String = "",
+    val maneuverModifier: String = "",
+    val destinationName: String = "",
+)
+
+data class ModelPolyline(
+    val x: List<Double> = emptyList(),
+    val y: List<Double> = emptyList(),
+    val z: List<Double> = emptyList(),
+)
+
+data class LeadVehicle(
+    val status: Boolean = false,
+    val dRel: Double = 0.0,
+    val yRel: Double = 0.0,
+)
+
+data class Ka2DriveState(
+    val enabled: Boolean = false,
+    val state: String = "",
+    val experimentalMode: Boolean = false,
+    val isDriverMonitoringActive: Boolean = false,
+    val vEgoKph: Double = 0.0,
+    val vCruiseKph: Double = 0.0,
+    val steeringDemand: Double = 0.0,
+    val alertText1: String = "",
+    val alertText2: String = "",
+    val alertStatus: String = "",
+    val leadOne: LeadVehicle? = null,
+    val leadTwo: LeadVehicle? = null,
+    val path: ModelPolyline = ModelPolyline(),
+    val laneLines: List<ModelPolyline> = emptyList(),
+    val laneProbs: List<Double> = emptyList(),
+    val roadEdges: List<ModelPolyline> = emptyList(),
+    val nav: Ka2NavBanner? = null,
+)
+
+data class Ka2VideoSegment(
+    val segment: Int,
+    val hasRoad: Boolean,
+    val hasWide: Boolean,
+)
+
+data class Ka2VideoDrive(
+    val driveId: String,
+    val segments: List<Ka2VideoSegment>,
+)
+
+data class Ka2VideoDownloadState(
+    val transferId: Int,
+    val driveId: String,
+    val segment: Int,
+    val camera: String,
+    val phase: String,
+    val baseUrl: String? = null,
+    val token: String? = null,
+    val ssid: String? = null,
+    val password: String? = null,
+    val totalBytes: Long = 0L,
+    val downloadedBytes: Long = 0L,
+    val localPath: String? = null,
+)
+
+data class Ka2VideoState(
+    val videoDlValid: Boolean = false,
+    val isLoadingList: Boolean = false,
+    val isLoadingLog: Boolean = false,
+    val drives: List<Ka2VideoDrive> = emptyList(),
+    val thumbnails: Map<String, ByteArray> = emptyMap(),
+    val download: Ka2VideoDownloadState? = null,
+    val lastError: String? = null,
+)
+
+class Ka2Repository(val ble: Ka2BleManager) {
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    private val _deviceState = MutableStateFlow(Ka2DeviceState())
+    val deviceState: StateFlow<Ka2DeviceState> = _deviceState.asStateFlow()
+
+    private val _driveState = MutableStateFlow(Ka2DriveState())
+    val driveState: StateFlow<Ka2DriveState> = _driveState.asStateFlow()
+
+    private val _videoState = MutableStateFlow(Ka2VideoState())
+    val videoState: StateFlow<Ka2VideoState> = _videoState.asStateFlow()
+
+    private val _ka2DriveLog = MutableSharedFlow<DriveLogEntry>(extraBufferCapacity = 8)
+    val ka2DriveLog: SharedFlow<DriveLogEntry> = _ka2DriveLog.asSharedFlow()
+
+    init {
+        scope.launch {
+            ble.messages.collect { msg ->
+                when (msg.channel) {
+                    BleConstants.CHANNEL_SETTINGS -> handleSettingsMessage(msg.data)
+                    BleConstants.CHANNEL_VISUALISATION -> {
+                        sendLatestAck(msg.msgId)
+                        handleVisualisationMessage(msg.data)
+                    }
+                    BleConstants.CHANNEL_VIDEO -> handleVideoMessage(msg.data)
+                }
+            }
+        }
+    }
+
+    fun selectChannel(channel: Int) {
+        sendSettingsPayload(channel, mapOf("msgType" to "curPage"))
+    }
+
+    fun setToggle(key: String, value: Boolean) {
+        sendSettings(mapOf("msgType" to "saveToggle", key to value))
+    }
+
+    fun saveConfig(entries: Map<String, Any?>) {
+        sendSettings(mapOf("msgType" to "saveConfig") + entries)
+    }
+
+    fun scanWifi() = sendSettings(mapOf("msgType" to "scanWifi"))
+
+    fun connectWifi(ssid: String, password: String) = sendSettings(
+        mapOf("msgType" to "wifi", "action" to "connect", "ssid" to ssid, "password" to password)
+    )
+
+    fun forgetWifi(ssid: String) = sendSettings(
+        mapOf("msgType" to "wifi", "action" to "forget", "ssid" to ssid)
+    )
+
+    fun setHotspot(enable: Boolean) = sendSettings(
+        mapOf("msgType" to if (enable) "enableHotspot" else "disableHotspot")
+    )
+
+    fun reboot() = sendSettings(mapOf("msgType" to "reboot"))
+    fun resetCalibration() = sendSettings(mapOf("msgType" to "resetCalibration"))
+    fun formatSd() = sendSettings(mapOf("msgType" to "formatSD"))
+    fun remoteSupport() = sendSettings(mapOf("msgType" to "remoteSupport"))
+
+    fun updateAction(action: String) = sendSettings(mapOf("msgType" to "update", "action" to action))
+    fun changeTargetBranch(branch: String) = sendSettings(mapOf("msgType" to "changeTargetBranch", "targetBranch" to branch))
+    fun setGithubSsh(username: String, keys: String? = null) = sendSettings(
+        buildMap {
+            put("msgType", "ssh")
+            put("username", username)
+            if (!keys.isNullOrBlank()) put("keys", keys)
+        }
+    )
+
+    // --- Video & Drive Logs (CHANNEL_VIDEO 0x03) ---
+
+    private var videoListTimeoutJob: Job? = null
+    private var driveLogTimeoutJob: Job? = null
+
+    fun requestVideoList() {
+        _videoState.update { it.copy(isLoadingList = true, lastError = null) }
+        sendSettingsPayload(BleConstants.CHANNEL_VIDEO, mapOf("msgType" to "videoListReq"))
+        videoListTimeoutJob?.cancel()
+        videoListTimeoutJob = scope.launch {
+            delay(10_000)
+            _videoState.update {
+                if (it.isLoadingList) it.copy(isLoadingList = false, lastError = "Timed out waiting for KA2 video list") else it
+            }
+        }
+    }
+
+    fun openVideoDrive(driveId: String) {
+        sendSettingsPayload(BleConstants.CHANNEL_VIDEO, mapOf("msgType" to "videoDriveOpen", "driveId" to driveId))
+    }
+
+    fun closeVideoDrive() {
+        sendSettingsPayload(BleConstants.CHANNEL_VIDEO, mapOf("msgType" to "videoDriveClose"))
+    }
+
+    fun requestVideoDownload(driveId: String, segment: Int, camera: String) {
+        _videoState.update {
+            it.copy(
+                lastError = null,
+                download = Ka2VideoDownloadState(
+                    transferId = -1,
+                    driveId = driveId,
+                    segment = segment,
+                    camera = camera,
+                    phase = "requesting",
+                ),
+            )
+        }
+        sendSettingsPayload(
+            BleConstants.CHANNEL_VIDEO,
+            mapOf("msgType" to "videoDownloadReq", "driveId" to driveId, "segment" to segment, "camera" to camera),
+        )
+    }
+
+    fun cancelVideoDownload(transferId: Int? = null) {
+        val payload = buildMap<String, Any?> {
+            put("msgType", "videoDownloadCancel")
+            if (transferId != null && transferId > 0) put("transferId", transferId)
+        }
+        sendSettingsPayload(BleConstants.CHANNEL_VIDEO, payload)
+        _videoState.update { it.copy(download = null) }
+    }
+
+    fun requestDriveLog(driveId: String) {
+        _videoState.update { it.copy(isLoadingLog = true, lastError = null) }
+        sendSettingsPayload(BleConstants.CHANNEL_VIDEO, mapOf("msgType" to "driveLogReq", "driveId" to driveId))
+        driveLogTimeoutJob?.cancel()
+        driveLogTimeoutJob = scope.launch {
+            delay(12_000)
+            _videoState.update {
+                if (it.isLoadingLog) {
+                    it.copy(
+                        isLoadingLog = false,
+                        lastError = "KA2 did not reply to driveLogReq. Deploy updated appbridged (drive_log_summary.py, video_constants.py, video_protocol.py) to KA2.",
+                    )
+                } else {
+                    it
+                }
+            }
+        }
+    }
+
+    fun updateVideoDownloadProgress(downloadedBytes: Long, localPath: String? = null, phase: String? = null) {
+        _videoState.update { state ->
+            val cur = state.download ?: return@update state
+            state.copy(
+                download = cur.copy(
+                    downloadedBytes = downloadedBytes,
+                    localPath = localPath ?: cur.localPath,
+                    phase = phase ?: cur.phase,
+                )
+            )
+        }
+    }
+
+    // --- Navigation Commands ---
+
+    fun setNavLocationSource(mode: String = "phone") = sendSettings(
+        mapOf("msgType" to "navLocationSource", "sourceMode" to mode)
+    )
+
+    fun setNavPanelSubscribed(active: Boolean) = sendSettings(
+        mapOf("msgType" to "navPanelSubscription", "active" to active)
+    )
+
+    fun navAddStop(name: String, latitude: Double, longitude: Double, address: String = "") {
+        sendSettings(
+            mapOf(
+                "msgType" to "navAddStop",
+                "operationId" to "op-${UUID.randomUUID()}",
+                "stop" to mapOf(
+                    "id" to "stop-${UUID.randomUUID()}",
+                    "name" to name.take(80),
+                    "place_name" to (address.ifBlank { name }).take(160),
+                    "latitude" to latitude,
+                    "longitude" to longitude,
+                ),
+            )
+        )
+    }
+
+    fun navSkipStop() = sendSettings(
+        mapOf("msgType" to "navSkipStop", "operationId" to "op-${UUID.randomUUID()}")
+    )
+
+    fun navClearStops() = sendSettings(
+        mapOf("msgType" to "navClearStops", "operationId" to "op-${UUID.randomUUID()}")
+    )
+
+    fun sendNavRoadMatch(
+        latitude: Double,
+        longitude: Double,
+        bearing: Double?,
+        speedMps: Double?,
+        stationaryHold: Boolean,
+        confidence: Double = 0.95,
+    ) {
+        val nowMs = System.currentTimeMillis()
+        val payload = HashMap<String, Any?>()
+        payload["msgType"] = "navRoadMatch"
+        payload["sourceTimestamp"] = nowMs
+        payload["mapboxMatchedAt"] = nowMs
+        payload["sourceMode"] = "phone"
+        payload["latitude"] = latitude
+        payload["longitude"] = longitude
+        payload["confidence"] = confidence.coerceIn(0.8, 1.0)
+        payload["stationaryHold"] = stationaryHold
+        if (bearing != null && bearing.isFinite() && bearing >= 0.0 && bearing < 360.0) {
+            payload["bearing"] = bearing
+        }
+        if (speedMps != null && speedMps.isFinite() && speedMps >= 0.0) {
+            payload["speedMps"] = speedMps
+        }
+        sendSettings(payload)
+    }
+
+    /**
+     * Streams a schemaVersion=1 route JSON to KA2 over BLE using navRouteResponseStart + navRouteResponsePart.
+     */
+    fun sendRouteResponse(
+        requestId: String,
+        sessionId: String,
+        destKey: String,
+        routeGeneration: Int,
+        routeId: String,
+        routeJsonBytes: ByteArray,
+    ) {
+        val transferId = "tr-${UUID.randomUUID()}"
+        val candidateSetId = "cs-${UUID.randomUUID()}"
+        val sha256 = MessageDigest.getInstance("SHA-256")
+            .digest(routeJsonBytes)
+            .joinToString("") { "%02x".format(it) }
+
+        // Keep each base64 part comfortably under BLE chunk limits (~4 KB raw -> ~5.4 KB b64)
+        val rawChunkSize = 4096
+        val totalParts = (routeJsonBytes.size + rawChunkSize - 1) / rawChunkSize
+
+        sendSettings(
+            mapOf(
+                "msgType" to "navRouteResponseStart",
+                "requestId" to requestId,
+                "transferId" to transferId,
+                "sessionId" to sessionId,
+                "destKey" to destKey,
+                "routeGeneration" to routeGeneration,
+                "candidateSetId" to candidateSetId,
+                "activeRouteId" to routeId,
+                "candidateRoutes" to listOf(mapOf("routeId" to routeId, "index" to 0)),
+                "totalBytes" to routeJsonBytes.size,
+                "partCount" to totalParts,
+                "routeDigest" to sha256,
+            )
+        )
+
+        for (partIndex in 0 until totalParts) {
+            val start = partIndex * rawChunkSize
+            val end = minOf(start + rawChunkSize, routeJsonBytes.size)
+            val slice = routeJsonBytes.copyOfRange(start, end)
+            val b64 = Base64.encodeToString(slice, Base64.NO_WRAP)
+            sendSettings(
+                mapOf(
+                    "msgType" to "navRouteResponsePart",
+                    "requestId" to requestId,
+                    "transferId" to transferId,
+                    "sessionId" to sessionId,
+                    "destKey" to destKey,
+                    "routeGeneration" to routeGeneration,
+                    "partIndex" to partIndex,
+                    "dataBase64" to b64,
+                )
+            )
+        }
+    }
+
+    private fun sendLatestAck(msgId: Int) {
+        if (msgId in 1..255) {
+            sendSettings(mapOf("msgType" to "latestAck", "msgId" to msgId))
+        }
+    }
+
+    private fun sendSettings(payload: Map<String, Any?>) {
+        sendSettingsPayload(BleConstants.CHANNEL_SETTINGS, payload)
+    }
+
+    private fun sendSettingsPayload(channel: Int, payload: Map<String, Any?>) {
+        val full = HashMap<String, Any?>(payload.size + 1)
+        full.putAll(payload)
+        full["devMode"] = true
+        ble.sendMap(channel, full)
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun handleSettingsMessage(m: Map<String, Any?>) {
+        val prev = _deviceState.value
+        val toggleKeys = listOf(
+            "OpenpilotEnabledToggle", "QuietMode", "IsAlcEnabled", "IsLdwEnabled",
+            "SshEnabled", "ConditionalExperimentalMode", "RecordFront",
+            "UpdateAvailable", "UpdaterFetchAvailable",
+            "NavDesiresAllowed", "NavLongitudinalAllowed", "NavLanePositioningAllowed",
+        )
+        val newToggles = prev.toggles.toMutableMap()
+        for (k in toggleKeys) {
+            (m[k] as? Boolean)?.let { newToggles[k] = it }
+        }
+        val stopList = m["navStopList"] as? List<*>
+        _deviceState.value = prev.copy(
+            dongleId = (m["dongleID"] as? String) ?: prev.dongleId,
+            currentVersion = (m["currentVersion"] as? String) ?: prev.currentVersion,
+            osVersion = (m["osVersion"] as? String) ?: prev.osVersion,
+            gitCommit = (m["gitCommit"] as? String) ?: prev.gitCommit,
+            state = (m["state"] as? String) ?: prev.state,
+            isOffroad = (m["isOffroad"] as? Boolean) ?: prev.isOffroad,
+            isMetric = (m["IsMetric"] as? Boolean) ?: prev.isMetric,
+            localIp = (m["localIP"] as? String) ?: prev.localIp,
+            activeWlanSsid = (m["activeWlanSSID"] as? String) ?: prev.activeWlanSsid,
+            hotspotEnabled = (m["hotspotEnabled"] as? Boolean) ?: prev.hotspotEnabled,
+            hotspotIp = (m["hotspotIp"] as? String) ?: prev.hotspotIp,
+            networkType = (m["networkType"] as? String) ?: prev.networkType,
+            simStatus = (m["simStatus"] as? String) ?: prev.simStatus,
+            remainingDataUpload = (m["remainingDataUpload"] as? String) ?: prev.remainingDataUpload,
+            carName = (m["CarName"] as? String) ?: prev.carName,
+            carNames = (m["carNames"] as? List<String>) ?: prev.carNames,
+            toggles = newToggles,
+            navStatus = (m["navStatus"] as? String) ?: prev.navStatus,
+            navActive = (m["navActive"] as? Boolean) ?: prev.navActive,
+            navStopCount = stopList?.size ?: prev.navStopCount,
+            navRouteRequest = (m["navRouteRequest"] as? Map<String, Any?>) ?: prev.navRouteRequest,
+            wifiList = (m["wifiList"] as? List<Map<String, Any?>>) ?: prev.wifiList,
+            updaterTargetBranch = (m["UpdaterTargetBranch"] as? String) ?: prev.updaterTargetBranch,
+            updaterState = (m["UpdaterState"] as? String) ?: prev.updaterState,
+            updateFailedCount = (m["UpdateFailedCount"] as? String) ?: prev.updateFailedCount,
+            lastUpdateTime = (m["LastUpdateTime"] as? String) ?: prev.lastUpdateTime,
+            githubUsername = (m["GithubUsername"] as? String) ?: prev.githubUsername,
+            gsmApn = (m["GsmApn"] as? String) ?: prev.gsmApn,
+            drivePathOffset = (m["DrivePathOffset"] as? String) ?: prev.drivePathOffset,
+            featuresPackage = (m["FeaturesPackage"] as? String) ?: prev.featuresPackage,
+            supportTunnelOutput = (m["supportTunnelOutput"] as? String) ?: prev.supportTunnelOutput,
+        )
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun handleVisualisationMessage(m: Map<String, Any?>) {
+        val nvMap = m["nv"] as? Map<String, Any?>
+        val navBanner = nvMap?.let {
+            Ka2NavBanner(
+                primary = (it["p"] as? String).orEmpty(),
+                secondary = (it["q"] as? String).orEmpty(),
+                maneuverDistanceM = (it["md"] as? Number)?.toDouble() ?: 0.0,
+                distanceRemainingM = (it["rd"] as? Number)?.toDouble() ?: 0.0,
+                maneuverType = (it["mt"] as? String).orEmpty(),
+                maneuverModifier = (it["mm"] as? String).orEmpty(),
+                destinationName = (it["dn"] as? String).orEmpty(),
+            )
+        }
+        val leadOne = parseLead(m["o"] as? Map<String, Any?>)
+        val leadTwo = parseLead(m["t"] as? Map<String, Any?>)
+        val path = parsePolyline(m["p"] as? Map<String, Any?>)
+        val lanes = listOf("l1", "l2", "l3", "l4").map { parsePolyline(m[it] as? Map<String, Any?>) }
+        val laneProbs = listOf("p1", "p2", "p3", "p4").map { (m[it] as? Number)?.toDouble() ?: 0.0 }
+        val roadEdges = listOf("r1", "r2").map { parsePolyline(m[it] as? Map<String, Any?>) }
+        val vEgoMs = (m["vEgoCluster"] as? Number)?.toDouble() ?: 0.0
+        _driveState.value = Ka2DriveState(
+            enabled = (m["enabled"] as? Boolean) ?: false,
+            state = (m["state"] as? String).orEmpty(),
+            experimentalMode = (m["experimentalMode"] as? Boolean) ?: false,
+            isDriverMonitoringActive = (m["isActiveMode"] as? Boolean) ?: false,
+            vEgoKph = vEgoMs * 3.6,
+            vCruiseKph = (m["vCruiseCluster"] as? Number)?.toDouble() ?: 0.0,
+            steeringDemand = (m["steeringDemand"] as? Number)?.toDouble() ?: 0.0,
+            alertText1 = (m["alertText1"] as? String).orEmpty(),
+            alertText2 = (m["alertText2"] as? String).orEmpty(),
+            alertStatus = (m["alertStatus"] as? String).orEmpty(),
+            leadOne = leadOne,
+            leadTwo = leadTwo,
+            path = path,
+            laneLines = lanes,
+            laneProbs = laneProbs,
+            roadEdges = roadEdges,
+            nav = navBanner,
+        )
+    }
+
+    private fun parseLead(m: Map<String, Any?>?): LeadVehicle? {
+        if (m == null || m.isEmpty()) return null
+        val status = (m["s"] as? Boolean) ?: false
+        if (!status) return null
+        val d = (m["d"] as? Number)?.toDouble() ?: return null
+        val y = (m["y"] as? Number)?.toDouble() ?: 0.0
+        return LeadVehicle(status = true, dRel = d, yRel = y)
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun handleVideoMessage(m: Map<String, Any?>) {
+        when (m["msgType"] as? String) {
+            "videoListResp" -> {
+                videoListTimeoutJob?.cancel()
+                val valid = (m["videoDlValid"] as? Boolean) ?: false
+                val rawDrives = (m["drives"] as? List<Map<String, Any?>>).orEmpty()
+                val drives = rawDrives.mapNotNull { d ->
+                    val id = d["driveId"] as? String ?: return@mapNotNull null
+                    val segs = (d["segments"] as? List<Map<String, Any?>>).orEmpty().mapNotNull { s ->
+                        val segNum = (s["segment"] as? Number)?.toInt() ?: return@mapNotNull null
+                        Ka2VideoSegment(
+                            segment = segNum,
+                            hasRoad = (s["hasRoad"] as? Boolean) ?: false,
+                            hasWide = (s["hasWide"] as? Boolean) ?: false,
+                        )
+                    }
+                    Ka2VideoDrive(driveId = id, segments = segs)
+                }
+                _videoState.update { it.copy(videoDlValid = valid, drives = drives, isLoadingList = false) }
+            }
+            "videoThumbnail" -> {
+                val driveId = m["driveId"] as? String ?: return
+                val seg = (m["segment"] as? Number)?.toInt() ?: return
+                val cam = m["camera"] as? String ?: return
+                val bytes = m["thumbnailJpeg"] as? ByteArray ?: return
+                _videoState.update {
+                    val next = it.thumbnails.toMutableMap()
+                    next["${driveId}__${seg}__${cam}"] = bytes
+                    it.copy(thumbnails = next)
+                }
+            }
+            "videoConvertProgress" -> {
+                val tid = (m["transferId"] as? Number)?.toInt() ?: -1
+                val driveId = m["driveId"] as? String ?: ""
+                val seg = (m["segment"] as? Number)?.toInt() ?: 0
+                val cam = m["camera"] as? String ?: "road"
+                val phase = m["phase"] as? String ?: "converting"
+                _videoState.update {
+                    it.copy(
+                        download = (it.download ?: Ka2VideoDownloadState(tid, driveId, seg, cam, phase))
+                            .copy(transferId = tid, phase = phase),
+                    )
+                }
+            }
+            "videoHotspotReady" -> {
+                val tid = (m["transferId"] as? Number)?.toInt() ?: -1
+                val ssid = m["ssid"] as? String
+                val pw = m["password"] as? String
+                val baseUrl = m["baseUrl"] as? String
+                _videoState.update {
+                    val cur = it.download ?: return@update it
+                    it.copy(download = cur.copy(transferId = tid, ssid = ssid, password = pw, baseUrl = baseUrl, phase = "hotspot_ready"))
+                }
+            }
+            "videoDownloadTransport" -> {
+                val tid = (m["transferId"] as? Number)?.toInt() ?: -1
+                val baseUrl = m["baseUrl"] as? String
+                val token = m["token"] as? String
+                val ssid = m["ssid"] as? String
+                val pw = m["password"] as? String
+                val total = (m["totalBytes"] as? Number)?.toLong() ?: 0L
+                _videoState.update {
+                    val cur = it.download ?: return@update it
+                    it.copy(
+                        download = cur.copy(
+                            transferId = tid,
+                            baseUrl = baseUrl,
+                            token = token,
+                            ssid = ssid,
+                            password = pw,
+                            totalBytes = total,
+                            phase = "ready",
+                        )
+                    )
+                }
+            }
+            "videoError" -> {
+                val err = (m["error"] as? String) ?: (m["reason"] as? String) ?: "video_error"
+                _videoState.update { it.copy(lastError = err, isLoadingList = false, isLoadingLog = false) }
+            }
+            "driveLogResp" -> {
+                driveLogTimeoutJob?.cancel()
+                _videoState.update { it.copy(isLoadingLog = false) }
+                val ok = (m["ok"] as? Boolean) ?: false
+                val driveId = m["driveId"] as? String ?: return
+                if (!ok) {
+                    val err = m["error"] as? String ?: "No GPS log in qlog"
+                    _videoState.update { it.copy(lastError = "$driveId: $err") }
+                    return
+                }
+                val rawPts = (m["points"] as? List<*>).orEmpty()
+                val pts = rawPts.mapNotNull { item ->
+                    val arr = item as? List<*> ?: return@mapNotNull null
+                    val lat = (arr.getOrNull(0) as? Number)?.toDouble() ?: return@mapNotNull null
+                    val lon = (arr.getOrNull(1) as? Number)?.toDouble() ?: return@mapNotNull null
+                    val eng = ((arr.getOrNull(2) as? Number)?.toInt() ?: 0) == 1
+                    DriveLogPoint(lat = lat, lon = lon, engaged = eng, speedKph = 0.0, timestampMs = 0L)
+                }
+                if (pts.size >= 2) {
+                    val entry = DriveLogEntry(
+                        id = "ka2-$driveId",
+                        carName = _deviceState.value.carName.ifBlank { "KommuAssist 2" },
+                        startTimeMs = (m["startTimeMs"] as? Number)?.toLong() ?: System.currentTimeMillis(),
+                        endTimeMs = (m["endTimeMs"] as? Number)?.toLong() ?: System.currentTimeMillis(),
+                        startLabel = "KA2 Drive • $driveId",
+                        endLabel = "%.4f, %.4f".format(pts.last().lat, pts.last().lon),
+                        totalDistanceM = (m["totalDistanceM"] as? Number)?.toDouble() ?: 0.0,
+                        assistedDistanceM = (m["assistedDistanceM"] as? Number)?.toDouble() ?: 0.0,
+                        totalDurationMs = (m["totalDurationMs"] as? Number)?.toLong() ?: 0L,
+                        assistedDurationMs = (m["assistedDurationMs"] as? Number)?.toLong() ?: 0L,
+                        points = pts,
+                    )
+                    _ka2DriveLog.tryEmit(entry)
+                }
+            }
+        }
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun parsePolyline(m: Map<String, Any?>?): ModelPolyline {
+        if (m == null) return ModelPolyline()
+        fun nums(k: String): List<Double> =
+            (m[k] as? List<*>)?.mapNotNull { (it as? Number)?.toDouble() } ?: emptyList()
+        return ModelPolyline(x = nums("x"), y = nums("y"), z = nums("z"))
+    }
+}

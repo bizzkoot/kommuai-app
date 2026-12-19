@@ -1,0 +1,15 @@
+# Gradle & Build
+.gradle/
+build/
+app/build/
+*.apk
+*.aab
+
+# Android Studio / IDE
+.idea/
+*.iml
+local.properties
+
+# OS & Temp recordings
+.DS_Store
+Temp/
