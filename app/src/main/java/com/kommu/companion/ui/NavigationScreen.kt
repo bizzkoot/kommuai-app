@@ -30,6 +30,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -39,6 +41,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.kommu.companion.nav.LaneInfo
 import com.kommu.companion.nav.NavCoordinator
@@ -434,52 +437,107 @@ fun NavigationScreen(navCoordinator: NavCoordinator) {
                 ) {
                     Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(IntrinsicSize.Min),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.Top,
                         ) {
                             Row(
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight(),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
+                                val turnPreviewThresholdM = when (speedZone(gps.speedMps * 3.6)) {
+                                    3 -> 1500.0
+                                    2 -> 1000.0
+                                    1 -> 500.0
+                                    else -> 400.0
+                                }
+                                val isStraightAhead = bannerDistance > turnPreviewThresholdM
+                                val displayPrimary = if (isStraightAhead && bannerPrimary.isNotBlank()) {
+                                    "Go straight, then $bannerPrimary"
+                                } else {
+                                    bannerPrimary.ifBlank { "Go straight" }
+                                }
                                 Surface(
                                     shape = RoundedCornerShape(12.dp),
                                     color = Color(0xFF14532D),
-                                    modifier = Modifier.size(52.dp),
+                                    modifier = Modifier
+                                        .fillMaxHeight()
+                                        .aspectRatio(1f, matchHeightConstraintsFirst = true),
                                 ) {
-                                    Box(contentAlignment = Alignment.Center) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .clipToBounds(),
+                                    ) {
                                         Icon(
-                                            imageVector = maneuverIcon(currentStep?.maneuver ?: ""),
+                                            imageVector = if (isStraightAhead) {
+                                                Icons.Default.Straight
+                                            } else {
+                                                maneuverIcon(currentStep?.maneuver ?: "")
+                                            },
                                             contentDescription = null,
                                             tint = Color(0xFF4ADE80),
-                                            modifier = Modifier.size(40.dp),
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .padding(bottom = 20.dp)
+                                                .scale(1.15f),
                                         )
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.BottomCenter)
+                                                .fillMaxWidth()
+                                                .background(Color(0xCC0B2E1E))
+                                                .padding(vertical = 2.dp, horizontal = 4.dp),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Text(
+                                                text = formatDistance(bannerDistance),
+                                                style = MaterialTheme.typography.titleMedium.copy(
+                                                    fontSize = 17.sp,
+                                                    lineHeight = 19.sp,
+                                                ),
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = Color(0xFF4ADE80),
+                                                maxLines = 1,
+                                            )
+                                        }
                                     }
                                 }
-                                Column(modifier = Modifier.weight(1f)) {
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxHeight(),
+                                    verticalArrangement = Arrangement.Center,
+                                ) {
+                                    var primaryFontSize by remember(displayPrimary) { mutableStateOf(24.sp) }
                                     Text(
-                                        text = formatDistance(bannerDistance),
-                                        style = MaterialTheme.typography.headlineSmall,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        color = Color(0xFF4ADE80),
-                                    )
-                                    Text(
-                                        text = bannerPrimary,
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.SemiBold,
+                                        text = displayPrimary,
+                                        style = MaterialTheme.typography.titleLarge.copy(
+                                            fontSize = primaryFontSize,
+                                            lineHeight = (primaryFontSize.value + 3f).sp,
+                                        ),
+                                        fontWeight = FontWeight.Bold,
                                         color = Color.White,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
+                                        onTextLayout = { result ->
+                                            if (result.lineCount > 2 && primaryFontSize > 19.sp) {
+                                                primaryFontSize = 19.sp
+                                            }
+                                        },
                                     )
                                     if (bannerSecondary.isNotBlank()) {
-                                        Spacer(Modifier.height(2.dp))
+                                        Spacer(Modifier.height(4.dp))
                                         Text(
                                             text = if (bannerSecondary.startsWith("Then", ignoreCase = true)) bannerSecondary else "Then: $bannerSecondary",
-                                            style = MaterialTheme.typography.bodySmall,
+                                            style = MaterialTheme.typography.bodyMedium.copy(
+                                                fontSize = 15.sp,
+                                                lineHeight = 18.sp,
+                                            ),
                                             color = Color(0xFFA7F3D0),
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
                                         )
                                     }
                                 }
@@ -1451,6 +1509,15 @@ private fun MalaysiaOsmMapView(
                     currentOnTargetChanged(target.latitude, target.longitude)
                 }
             }
+        }
+    }
+
+    LaunchedEffect(isNavigating) {
+        val density = context.resources.displayMetrics.density
+        val topPx = ((if (isNavigating) 138f else 72f) * density).toInt()
+        val rightPx = (12f * density).toInt()
+        mapView.getMapAsync { map ->
+            map.uiSettings.setCompassMargins(0, topPx, rightPx, 0)
         }
     }
 

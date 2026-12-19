@@ -35,7 +35,7 @@ data class NavUiState(
     val savedPlaces: SavedPlacesState = SavedPlacesState(),
     val statusText: String = "Search a Malaysian destination",
     val simulating: Boolean = false,
-    val simSpeedMult: Int = 5,
+    val simSpeedMult: Int = 3,
 )
 
 /** Google-style guidance distance: 1.7 km, 350 m, 60 m. */
@@ -447,17 +447,23 @@ class NavCoordinator(
             val baseSpeed = (route.distanceM / route.durationSec.coerceAtLeast(1.0)).coerceIn(3.0, 40.0)
             var sub = 0
             while (isActive) {
-                val speed = baseSpeed * _uiState.value.simSpeedMult
+                val currentStep = route.steps.getOrNull(_uiState.value.currentStepIndex)
+                val sectionSpeed = if (currentStep != null && currentStep.durationSec > 0.0 && currentStep.distanceM > 0.0) {
+                    (currentStep.distanceM / currentStep.durationSec).coerceIn(3.0, 40.0)
+                } else {
+                    baseSpeed
+                }
+                val speed = sectionSpeed * _uiState.value.simSpeedMult
                 // 10 Hz sub-steps so the map car/camera glide instead of jumping a car length per tick
                 simCum = (simCum + speed * SIM_STEP_SECONDS).coerceAtMost(routeCum.last())
                 val (lat, lon) = pointOnRoute(route, simCum)
                 val bearing = bearingOnRoute(route, simCum)
-                // Publish the real route speed (not the sim time multiplier) so zoom, look-ahead and
-                // speed display in Sim match what real driving at that speed looks like.
-                NavForegroundService.publishSimulatedLocation(lat, lon, bearing, baseSpeed)
+                // Publish the real route section speed (not the sim time multiplier) so zoom, look-ahead and
+                // speed display in Sim match what real driving on that road section looks like.
+                NavForegroundService.publishSimulatedLocation(lat, lon, bearing, sectionSpeed)
                 val arrived = simCum >= routeCum.last()
                 if (sub % SIM_SUBSTEPS == 0 || arrived) {
-                    onPhoneLocation(lat, lon, bearing, if (arrived) 0.0 else baseSpeed, 5.0)
+                    onPhoneLocation(lat, lon, bearing, if (arrived) 0.0 else sectionSpeed, 5.0)
                 }
                 if (arrived) {
                     stopSimulation()
@@ -476,11 +482,17 @@ class NavCoordinator(
         _uiState.update { it.copy(simulating = false) }
     }
 
-    /** +5x per tap, wrapping back to 5x past 60x (1 s ticks: 60x ≈ 940 m per tick, beyond that the
-     *  step-by-step guidance jumps too far to be meaningful). */
+    /** Cycles simulation speed multiplier: 3x (default) -> 5x -> 10x -> 20x -> 30x -> 1x -> 3x. */
     fun cycleSimSpeed() {
-        val next = _uiState.value.simSpeedMult + 5
-        _uiState.update { it.copy(simSpeedMult = if (next > 60) 5 else next) }
+        val next = when (_uiState.value.simSpeedMult) {
+            1 -> 3
+            3 -> 5
+            5 -> 10
+            10 -> 20
+            20 -> 30
+            else -> 1
+        }
+        _uiState.update { it.copy(simSpeedMult = next) }
     }
 
     private fun bearingOnRoute(route: OsmRoute, cum: Double): Double {
