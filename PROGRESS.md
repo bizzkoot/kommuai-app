@@ -203,3 +203,9 @@
     - Slope badge (`Ascending` / `Descending`) near splits/tunnels for flyover vs underpass context.
     - Bounded tunnel/weak-GPS dead-reckoning (when `accuracyM > 40 m` and KA2 speed is fresh, capped at `60 s`) displaying `Weak GPS — using KA2 speed`.
 - **Verified:** `gradle assembleDebug` → `BUILD SUCCESSFUL in 6s`; `python3 -m py_compile appbridged.py` → clean. Needs on-device APK install + `appbridged.py` sync on KA2 for live road testing.
+
+### Session 14 — 2026-12-20 — Emulator MapLibre Crash Fix (glDrawElements SIGSEGV)
+- **Symptom:** app died ~7–90 s after opening the Nav map (and right when tapping *Start Nav*): `Fatal signal 11 (SIGSEGV) SEGV_MAPERR fault addr 0x30`, native stack `GL2Encoder::s_glDrawElements → libmaplibre.so → mbgl::android::MapRenderer::render` on `RenderThread`, emulator `sdk_gphone64_arm64` / API 34.
+- **Cause:** known emulator-only MapLibre regression introduced in **11.5.2** (maplibre-native#3308, identical fault addr `0x30` + `glDrawElements` frame; reporter confirms 11.5.1 emulates fine). Not app code — no Kotlin changes needed.
+- **Fix:** `app/build.gradle.kts` → `org.maplibre.gl:android-sdk:11.5.1` (pin downgrade with a comment).
+- **Verified on emulator:** `gradle assembleDebug` → `BUILD SUCCESSFUL`; installed and ran a full simulated navigation (route fetch → Start Nav → 3D tilt, lane guidance, 3D car extrusion layer) for 4+ min plus a Nav↔Logs tab switch (MapView destroy/recreate): `pid` unchanged, `logcat -b crash` = 0 fatal signals.

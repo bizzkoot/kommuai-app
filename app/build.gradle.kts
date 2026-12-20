@@ -61,7 +61,8 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
 
     // Free OpenStreetMap vector map renderer (no API key required)
-    implementation("org.maplibre.gl:android-sdk:11.5.2")
+    // 11.5.2 crashes the emulator's GLES translator in glDrawElements (fault addr 0x30, maplibre-native#3308)
+    implementation("org.maplibre.gl:android-sdk:11.5.1")
 
     // Phone GPS
     implementation("com.google.android.gms:play-services-location:21.3.0")
