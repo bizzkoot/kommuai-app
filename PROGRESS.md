@@ -209,3 +209,8 @@
 - **Cause:** known emulator-only MapLibre regression introduced in **11.5.2** (maplibre-native#3308, identical fault addr `0x30` + `glDrawElements` frame; reporter confirms 11.5.1 emulates fine). Not app code — no Kotlin changes needed.
 - **Fix:** `app/build.gradle.kts` → `org.maplibre.gl:android-sdk:11.5.1` (pin downgrade with a comment).
 - **Verified on emulator:** `gradle assembleDebug` → `BUILD SUCCESSFUL`; installed and ran a full simulated navigation (route fetch → Start Nav → 3D tilt, lane guidance, 3D car extrusion layer) for 4+ min plus a Nav↔Logs tab switch (MapView destroy/recreate): `pid` unchanged, `logcat -b crash` = 0 fatal signals.
+
+### Session 15 — 2026-12-20 — Sim 3-State Button (Sim → Pause → Stop)
+- **`NavCoordinator.kt`:** `NavUiState.simPaused`; `toggleSimulation()` replaced by `cycleSimulation()` + `startSimulation()` / `pauseSimulation()`. Pause cancels `simJob` but keeps `NavForegroundService.setSimulating(true)` so the car, camera and banner freeze at that exact spot and live GPS stays suppressed; Stop clears both flags and hands back to live GPS. Re-Sim resumes from the paused `lastProgressM`.
+- **`NavigationScreen.kt`:** Sim FAB is now 3-state — `Sim` (idle) → `Pause` (green, running) → `Stop` (amber, paused at that moment).
+- **Verified on emulator:** route → Start Navigation → Sim → Pause froze the trip bar at `2.4 km • 4 min` for 6 s (no drift, amber `Stop`) → Stop returned the label to `Sim` with the route still active; `logcat -b crash` = 0 fatal signals.

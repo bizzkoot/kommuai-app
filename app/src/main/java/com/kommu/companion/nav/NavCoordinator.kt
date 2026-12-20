@@ -40,6 +40,7 @@ data class NavUiState(
     val savedPlaces: SavedPlacesState = SavedPlacesState(),
     val statusText: String = "Search a Malaysian destination",
     val simulating: Boolean = false,
+    val simPaused: Boolean = false,
     val simSpeedMult: Int = 3,
 )
 
@@ -448,17 +449,29 @@ class NavCoordinator(
         const val SIM_STEP_SECONDS = 1.0 / SIM_SUBSTEPS
     }
 
-    /** Walks the active route at real route speed, feeding the same path as real GPS. */
-    fun toggleSimulation() {
-        if (_uiState.value.simulating) {
-            stopSimulation()
-            return
+    /** Sim button cycle: idle -> running ("Pause") -> paused at this exact spot ("Stop") -> idle. */
+    fun cycleSimulation() {
+        when {
+            _uiState.value.simPaused -> stopSimulation()
+            _uiState.value.simulating -> pauseSimulation()
+            else -> startSimulation()
         }
+    }
+
+    /** Freezes the sim where it is: car, camera and banner stop, live GPS stays suppressed. */
+    private fun pauseSimulation() {
+        simJob?.cancel()
+        simJob = null
+        _uiState.update { it.copy(simulating = false, simPaused = true) }
+    }
+
+    /** Walks the active route at real route speed, feeding the same path as real GPS. */
+    private fun startSimulation() {
         val route = _uiState.value.activeRoute ?: return
         if (route.geometry.size < 2 || routeCum.size != route.geometry.size) return
         simCum = lastProgressM.coerceIn(0.0, routeCum.last())
         NavForegroundService.setSimulating(true)
-        _uiState.update { it.copy(simulating = true) }
+        _uiState.update { it.copy(simulating = true, simPaused = false) }
         simJob = scope.launch {
             val baseSpeed = (route.distanceM / route.durationSec.coerceAtLeast(1.0)).coerceIn(3.0, 40.0)
             var sub = 0
@@ -495,7 +508,7 @@ class NavCoordinator(
         simJob?.cancel()
         simJob = null
         NavForegroundService.setSimulating(false)
-        _uiState.update { it.copy(simulating = false) }
+        _uiState.update { it.copy(simulating = false, simPaused = false) }
     }
 
     /** Cycles simulation speed multiplier: 3x (default) -> 5x -> 10x -> 20x -> 30x -> 1x -> 3x. */

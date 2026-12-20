@@ -714,11 +714,22 @@ fun NavigationScreen(navCoordinator: NavCoordinator) {
                     Text("${navState.simSpeedMult}x", fontWeight = FontWeight.Bold)
                 }
                 SmallFloatingActionButton(
-                    onClick = { navCoordinator.toggleSimulation() },
-                    containerColor = if (navState.simulating) Color(0xFF22C55E) else Color(0xEE141821),
-                    contentColor = if (navState.simulating) Color(0xFF0B1320) else Color.White,
+                    onClick = { navCoordinator.cycleSimulation() },
+                    containerColor = when {
+                        navState.simulating -> Color(0xFF22C55E)
+                        navState.simPaused -> Color(0xFFF59E0B)
+                        else -> Color(0xEE141821)
+                    },
+                    contentColor = if (navState.simulating || navState.simPaused) Color(0xFF0B1320) else Color.White,
                 ) {
-                    Text(if (navState.simulating) "Stop" else "Sim", fontWeight = FontWeight.Bold)
+                    Text(
+                        when {
+                            navState.simulating -> "Pause"
+                            navState.simPaused -> "Stop"
+                            else -> "Sim"
+                        },
+                        fontWeight = FontWeight.Bold,
+                    )
                 }
             }
             listOf(0.5 to "+", -0.5 to "−").forEach { (delta, label) ->
