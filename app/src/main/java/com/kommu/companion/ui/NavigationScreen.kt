@@ -2074,6 +2074,8 @@ private fun MalaysiaOsmMapView(
             val loadedStyle = map.style ?: return@getMapAsync
             if (colorTheme == MapColorTheme.DEFAULT) {
                 map.setStyle(styleBuilder) { restored ->
+                    // applyMapColorTheme bails out for DEFAULT, so the building cap needs its own hook
+                    applyBuildingHeightLimit(restored)
                     styleRevision++
                 }
             } else {

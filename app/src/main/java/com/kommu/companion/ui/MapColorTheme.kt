@@ -7,6 +7,7 @@ import org.maplibre.android.style.layers.FillLayer
 import org.maplibre.android.style.layers.LineLayer
 import org.maplibre.android.style.layers.PropertyFactory
 import org.maplibre.android.style.layers.SymbolLayer
+import org.maplibre.android.style.expressions.Expression
 import java.util.Calendar
 import java.util.Locale
 import java.util.TimeZone
@@ -18,6 +19,10 @@ import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.sin
 import kotlin.math.tan
+
+// 3D building scaling: halve OpenFreeMap's render_height and cap it so no tower hides the road.
+private const val BUILDING_HEIGHT_SCALE = 0.5f
+private const val BUILDING_HEIGHT_CAP_M = 30f
 
 enum class MapAppearanceMode(val id: String, val label: String) {
     AUTO("auto", "Auto"),
@@ -284,10 +289,47 @@ private fun paletteFor(darkMode: Boolean, theme: MapColorTheme): MapPalette? {
 }
 
 /**
+ * Stops tall 3D buildings from swallowing the road ahead at the 60 deg nav tilt.
+ *
+ * MapLibre cannot clip extrusions against a car-centred sphere (no `clip` layer property, and
+ * `within` only supports point/line features), so the heights are scaled and capped and the
+ * extrusions fade out as the camera closes in. Must run on EVERY style load, including the
+ * DEFAULT theme that [applyMapColorTheme] bails out of.
+ */
+fun applyBuildingHeightLimit(style: Style) {
+    val layer = style.getLayer("building-3d") as? FillExtrusionLayer ?: return
+    layer.setProperties(
+        PropertyFactory.fillExtrusionHeight(
+            Expression.min(
+                Expression.product(Expression.get("render_height"), Expression.literal(BUILDING_HEIGHT_SCALE)),
+                Expression.literal(BUILDING_HEIGHT_CAP_M),
+            )
+        ),
+        PropertyFactory.fillExtrusionBase(
+            Expression.min(
+                Expression.product(Expression.get("render_min_height"), Expression.literal(BUILDING_HEIGHT_SCALE)),
+                Expression.literal(BUILDING_HEIGHT_CAP_M),
+            )
+        ),
+        // Nav zooms are 17.2 (stopped) / 16.7 (crawl) / 16.0 / 15.0 (highway): the two slow zones
+        // end up flat, the highway view keeps the skyline.
+        PropertyFactory.fillExtrusionOpacity(
+            Expression.interpolate(
+                Expression.linear(),
+                Expression.zoom(),
+                Expression.stop(16.0, 0.8f),
+                Expression.stop(17.0, 0.0f),
+            )
+        ),
+    )
+}
+
+/**
  * Restyles an already-loaded OpenFreeMap `dark` or `liberty` MapLibre [Style] in place.
  * Leaves `DEFAULT` untouched so callers only reload the style when reverting to Default.
  */
 fun applyMapColorTheme(style: Style, darkMode: Boolean, theme: MapColorTheme) {
+    applyBuildingHeightLimit(style)
     val p = paletteFor(darkMode, theme) ?: return
 
     style.layers.forEach { layer ->
