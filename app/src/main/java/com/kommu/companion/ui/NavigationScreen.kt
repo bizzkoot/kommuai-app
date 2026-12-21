@@ -32,14 +32,21 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -476,194 +483,220 @@ fun NavigationScreen(navCoordinator: NavCoordinator) {
                     shape = RoundedCornerShape(14.dp),
                     colors = CardDefaults.cardColors(containerColor = Color(0xEE0F3D2E)),
                 ) {
-                    Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                    Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(IntrinsicSize.Min),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.Top,
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Row(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxHeight(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            val turnPreviewThresholdM = when (speedZone(gps.speedMps * 3.6)) {
+                                3 -> 1500.0
+                                2 -> 1000.0
+                                1 -> 500.0
+                                else -> 400.0
+                            }
+                            val isStraightAhead = bannerDistance > turnPreviewThresholdM
+                            val displayPrimary = if (isStraightAhead && bannerPrimary.isNotBlank()) {
+                                val shortNext = MalaysiaOsmClient.abbreviateMalayRoad(bannerPrimary)
+                                    .replaceFirstChar { it.lowercase() }
+                                "Continue, then $shortNext"
+                            } else {
+                                MalaysiaOsmClient.abbreviateMalayRoad(bannerPrimary).ifBlank { "Go straight" }
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = Color(0xFF14532D),
+                                modifier = Modifier.size(92.dp),
                             ) {
-                                val turnPreviewThresholdM = when (speedZone(gps.speedMps * 3.6)) {
-                                    3 -> 1500.0
-                                    2 -> 1000.0
-                                    1 -> 500.0
-                                    else -> 400.0
-                                }
-                                val isStraightAhead = bannerDistance > turnPreviewThresholdM
-                                val displayPrimary = if (isStraightAhead && bannerPrimary.isNotBlank()) {
-                                    val shortNext = MalaysiaOsmClient.abbreviateMalayRoad(bannerPrimary)
-                                        .replace(Regex("(?i)^take\\s+"), "")
-                                        .replaceFirstChar { it.lowercase() }
-                                    "Straight · then $shortNext"
-                                } else {
-                                    MalaysiaOsmClient.abbreviateMalayRoad(bannerPrimary).ifBlank { "Go straight" }
-                                }
-                                Surface(
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = Color(0xFF14532D),
+                                Box(
                                     modifier = Modifier
-                                        .fillMaxHeight()
-                                        .aspectRatio(1f, matchHeightConstraintsFirst = true),
+                                        .fillMaxSize()
+                                        .clipToBounds(),
                                 ) {
-                                    Box(
+                                    val ka2Maneuver = if (ka2Driving && !ka2Banner?.maneuverType.isNullOrBlank()) {
+                                        listOfNotNull(
+                                            ka2Banner?.maneuverType?.takeIf { it.isNotBlank() },
+                                            ka2Banner?.maneuverModifier?.takeIf { it.isNotBlank() },
+                                        ).joinToString(" ")
+                                    } else {
+                                        ""
+                                    }
+                                    val effectiveManeuver = when {
+                                        isStraightAhead -> "straight"
+                                        ka2Maneuver.isNotBlank() -> ka2Maneuver
+                                        else -> currentStep?.maneuver ?: ""
+                                    }
+                                    val useStepExit = !isStraightAhead && (
+                                        ka2Maneuver.isBlank() ||
+                                            ka2Banner?.maneuverType.equals(currentStep?.maneuverType, ignoreCase = true)
+                                        )
+                                    val stepTurnDeg = if (useStepExit) currentStep?.let { s ->
+                                        val bb = s.bearingBeforeDeg
+                                        val ba = s.bearingAfterDeg
+                                        if (bb != null && ba != null) ((ba - bb + 540.0) % 360.0) - 180.0 else null
+                                    } else null
+                                    ManeuverSign(
+                                        maneuver = effectiveManeuver,
+                                        exitNumber = if (useStepExit) currentStep?.exitNumber ?: 0 else 0,
+                                        junctionAltDegs = if (useStepExit) currentStep?.junctionAltDegs.orEmpty() else emptyList(),
+                                        turnDeg = stepTurnDeg,
+                                        rbEntryDeg = if (useStepExit) currentStep?.roundaboutEntryDeg else null,
+                                        rbExitDeg = if (useStepExit) currentStep?.roundaboutExitDeg else null,
                                         modifier = Modifier
                                             .fillMaxSize()
-                                            .clipToBounds(),
-                                    ) {
-                                        Icon(
-                                            imageVector = if (isStraightAhead) {
-                                                Icons.Default.Straight
-                                            } else {
-                                                maneuverIcon(currentStep?.maneuver ?: "")
-                                            },
-                                            contentDescription = null,
-                                            tint = Color(0xFF4ADE80),
-                                            modifier = Modifier
-                                                .fillMaxSize()
-                                                .padding(bottom = 20.dp)
-                                                .scale(1.15f),
-                                        )
-                                        Box(
-                                            modifier = Modifier
-                                                .align(Alignment.BottomCenter)
-                                                .fillMaxWidth()
-                                                .background(Color(0xCC0B2E1E))
-                                                .padding(vertical = 2.dp, horizontal = 4.dp),
-                                            contentAlignment = Alignment.Center,
-                                        ) {
-                                            Text(
-                                                text = formatDistance(bannerDistance),
-                                                style = MaterialTheme.typography.titleMedium.copy(
-                                                    fontSize = 17.sp,
-                                                    lineHeight = 19.sp,
-                                                ),
-                                                fontWeight = FontWeight.ExtraBold,
-                                                color = Color(0xFF4ADE80),
-                                                maxLines = 1,
-                                            )
-                                        }
-                                    }
-                                }
-                                Column(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .fillMaxHeight(),
-                                    verticalArrangement = Arrangement.Center,
-                                ) {
-                                    var primaryFontSize by remember(displayPrimary) { mutableStateOf(24.sp) }
-                                    Text(
-                                        text = displayPrimary,
-                                        style = MaterialTheme.typography.titleLarge.copy(
-                                            fontSize = primaryFontSize,
-                                            lineHeight = (primaryFontSize.value + 3f).sp,
-                                        ),
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color.White,
-                                        onTextLayout = { result ->
-                                            if (result.lineCount > 2 && primaryFontSize > 19.sp) {
-                                                primaryFontSize = 19.sp
-                                            }
-                                        },
+                                            .padding(bottom = 20.dp),
                                     )
-                                    if (bannerSecondary.isNotBlank()) {
-                                        Spacer(Modifier.height(4.dp))
-                                        val formattedSecondary = MalaysiaOsmClient.abbreviateMalayRoad(bannerSecondary)
-                                            .replace(Regex("(?i)\\bonto\\s+(.+)$")) { m -> "[${m.groupValues[1].trim()}]" }
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.BottomCenter)
+                                            .fillMaxWidth()
+                                            .background(Color(0xCC0B2E1E))
+                                            .padding(vertical = 2.dp, horizontal = 4.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
                                         Text(
-                                            text = if (formattedSecondary.startsWith("Then", ignoreCase = true)) formattedSecondary else "Then: $formattedSecondary",
-                                            style = MaterialTheme.typography.bodyMedium.copy(
-                                                fontSize = 15.sp,
+                                            text = formatDistance(bannerDistance),
+                                            style = MaterialTheme.typography.titleMedium.copy(
+                                                fontSize = 16.sp,
                                                 lineHeight = 18.sp,
                                             ),
-                                            color = Color(0xFFA7F3D0),
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = Color(0xFF4ADE80),
+                                            maxLines = 1,
                                         )
-                                    }
-                                    if (hint != null) {
-                                        Spacer(Modifier.height(5.dp))
-                                        val hintIcon = when (hint.type) {
-                                            com.kommu.companion.nav.RoadHintType.SPLIT_KEEP_LEFT -> Icons.Default.ForkLeft
-                                            com.kommu.companion.nav.RoadHintType.SPLIT_KEEP_RIGHT -> Icons.Default.ForkRight
-                                            com.kommu.companion.nav.RoadHintType.SPLIT_CENTER -> Icons.Default.Straight
-                                            com.kommu.companion.nav.RoadHintType.EXIT -> Icons.Default.ForkRight
-                                            com.kommu.companion.nav.RoadHintType.TUNNEL -> Icons.Default.Straight
-                                        }
-                                        Surface(
-                                            shape = RoundedCornerShape(8.dp),
-                                            color = if (hint.isTunnel) Color(0xFF1E3A5F) else Color(0xFF14532D),
-                                        ) {
-                                            Row(
-                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                            ) {
-                                                Icon(
-                                                    imageVector = hintIcon,
-                                                    contentDescription = null,
-                                                    tint = if (hint.isTunnel) Color(0xFF93C5FD) else Color(0xFF4ADE80),
-                                                    modifier = Modifier.size(15.dp),
-                                                )
-                                                Text(
-                                                    text = buildString {
-                                                        append(hint.label)
-                                                        if (hintDist >= 10.0) append(" • ${formatDistance(hintDist)}")
-                                                        if (hint.detail.isNotBlank()) append(" ${hint.detail}")
-                                                    },
-                                                    style = MaterialTheme.typography.labelMedium,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    color = if (hint.isTunnel) Color(0xFF93C5FD) else Color(0xFFD1FAE5),
-                                                    maxLines = 2,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                    modifier = Modifier.weight(1f, fill = false),
-                                                )
-                                                if (navState.ka2SlopeLabel.isNotBlank()) {
-                                                    Text(
-                                                        text = if (navState.ka2SlopeLabel == "Ascending") "↗" else "↘",
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        fontWeight = FontWeight.Bold,
-                                                        color = Color(0xFFFDE68A),
-                                                        maxLines = 1,
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                    if (navState.ka2FeedbackWarning.isNotBlank()) {
-                                        Spacer(Modifier.height(4.dp))
-                                        Surface(
-                                            shape = RoundedCornerShape(8.dp),
-                                            color = Color(0xFF78350F),
-                                        ) {
-                                            Text(
-                                                text = navState.ka2FeedbackWarning,
-                                                style = MaterialTheme.typography.labelMedium,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = Color(0xFFFDE68A),
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                                                maxLines = 1,
-                                            )
-                                        }
                                     }
                                 }
                             }
-                            Spacer(Modifier.width(6.dp))
                             Column(
-                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(3.dp),
+                            ) {
+                                var primaryFontSize by remember(displayPrimary) { mutableStateOf(21.sp) }
+                                Text(
+                                    text = displayPrimary,
+                                    style = MaterialTheme.typography.titleLarge.copy(
+                                        fontSize = primaryFontSize,
+                                        lineHeight = (primaryFontSize.value + 3f).sp,
+                                    ),
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    onTextLayout = { result ->
+                                        if (result.lineCount > 2 && primaryFontSize > 18.sp) {
+                                            primaryFontSize = 18.sp
+                                        }
+                                    },
+                                )
+                                val destLabel = listOfNotNull(
+                                    currentStep?.exits?.takeIf { it.isNotBlank() }?.let { "Exit $it" },
+                                    (currentStep?.destinations?.takeIf { it.isNotBlank() }
+                                        ?: hint?.destination?.takeIf { it.isNotBlank() }),
+                                ).joinToString(" · ")
+                                if (destLabel.isNotBlank() && !displayPrimary.contains(destLabel, ignoreCase = true)) {
+                                    Text(
+                                        text = destLabel,
+                                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
+                                        color = Color(0xFFA7F3D0),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                val formattedSecondary = if (bannerSecondary.isNotBlank()) {
+                                    MalaysiaOsmClient.abbreviateMalayRoad(bannerSecondary)
+                                        .replace(Regex("(?i)\\bonto\\s+(.+)$")) { m -> "[${m.groupValues[1].trim()}]" }
+                                } else {
+                                    ""
+                                }
+                                val secondaryDuplicate = formattedSecondary.equals(displayPrimary, ignoreCase = true) ||
+                                    bannerSecondary.equals(bannerPrimary, ignoreCase = true)
+                                val showDistinctHint = hint != null && (
+                                    isStraightAhead ||
+                                        kotlin.math.abs(hintDist - bannerDistance) > 25.0 ||
+                                        hint.isTunnel
+                                    )
+                                if (showDistinctHint && hint != null) {
+                                    val hintManeuver = when (hint.type) {
+                                        com.kommu.companion.nav.RoadHintType.SPLIT_KEEP_LEFT -> "fork left"
+                                        com.kommu.companion.nav.RoadHintType.SPLIT_KEEP_RIGHT -> "fork right"
+                                        com.kommu.companion.nav.RoadHintType.SPLIT_CENTER -> "straight"
+                                        com.kommu.companion.nav.RoadHintType.EXIT -> "fork right"
+                                        com.kommu.companion.nav.RoadHintType.TUNNEL -> "straight"
+                                    }
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = if (hint.isTunnel) Color(0xFF1E3A5F) else Color(0xFF14532D),
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        ) {
+                                            ManeuverSign(
+                                                maneuver = hintManeuver,
+                                                exitNumber = 0,
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                            Text(
+                                                text = buildString {
+                                                    append(hint.label)
+                                                    if (hintDist >= 10.0) append(" · ${formatDistance(hintDist)}")
+                                                },
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = if (hint.isTunnel) Color(0xFF93C5FD) else Color(0xFFD1FAE5),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f, fill = false),
+                                            )
+                                            if (navState.ka2SlopeLabel.isNotBlank()) {
+                                                Text(
+                                                    text = if (navState.ka2SlopeLabel == "Ascending") "↗" else "↘",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = Color(0xFFFDE68A),
+                                                    maxLines = 1,
+                                                )
+                                            }
+                                        }
+                                    }
+                                } else if (formattedSecondary.isNotBlank() && !secondaryDuplicate) {
+                                    Text(
+                                        text = if (formattedSecondary.startsWith("Then", ignoreCase = true)) {
+                                            formattedSecondary
+                                        } else {
+                                            "Then · $formattedSecondary"
+                                        },
+                                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
+                                        color = Color(0xFFA7F3D0),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                if (navState.ka2FeedbackWarning.isNotBlank()) {
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = Color(0xFF78350F),
+                                    ) {
+                                        Text(
+                                            text = navState.ka2FeedbackWarning,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = Color(0xFFFDE68A),
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                            maxLines = 1,
+                                        )
+                                    }
+                                }
+                            }
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                             ) {
-                                IconButton(onClick = { showSearchDuringNav = !showSearchDuringNav }, modifier = Modifier.size(30.dp)) {
+                                IconButton(onClick = { showSearchDuringNav = !showSearchDuringNav }, modifier = Modifier.size(28.dp)) {
                                     Icon(Icons.Default.Search, contentDescription = "Search New Destination", tint = Color.White, modifier = Modifier.size(18.dp))
                                 }
-                                IconButton(onClick = { navCoordinator.toggleMute() }, modifier = Modifier.size(30.dp)) {
+                                IconButton(onClick = { navCoordinator.toggleMute() }, modifier = Modifier.size(28.dp)) {
                                     Icon(
                                         if (navState.voiceMuted) Icons.Default.VolumeOff else Icons.Default.VolumeUp,
                                         contentDescription = "Voice",
@@ -671,13 +704,13 @@ fun NavigationScreen(navCoordinator: NavCoordinator) {
                                         modifier = Modifier.size(18.dp),
                                     )
                                 }
-                                IconButton(onClick = { showNavOptions = true }, modifier = Modifier.size(30.dp)) {
+                                IconButton(onClick = { showNavOptions = true }, modifier = Modifier.size(28.dp)) {
                                     Icon(Icons.Default.Tune, contentDescription = "Nav Options", tint = Color(0xFF93C5FD), modifier = Modifier.size(18.dp))
                                 }
                             }
                         }
                         if (activeLanes.isNotEmpty()) {
-                            Spacer(Modifier.height(8.dp))
+                            Spacer(Modifier.height(6.dp))
                             Box(
                                 modifier = Modifier.fillMaxWidth(),
                                 contentAlignment = Alignment.Center,
@@ -1377,16 +1410,272 @@ private fun formatEta(durationSec: Double): String {
     return SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(etaMs))
 }
 
-private fun maneuverIcon(maneuver: String) = when {
-    maneuver.contains("roundabout") || maneuver.contains("rotary") -> Icons.Default.RoundaboutRight
-    maneuver.contains("fork") && maneuver.contains("left") -> Icons.Default.ForkLeft
-    maneuver.contains("fork") -> Icons.Default.ForkRight
-    maneuver.contains("slight left") -> Icons.Default.TurnSlightLeft
-    maneuver.contains("slight right") -> Icons.Default.TurnSlightRight
-    maneuver.contains("left") -> Icons.Default.TurnLeft
-    maneuver.contains("right") -> Icons.Default.TurnRight
-    maneuver.contains("uturn") -> Icons.Default.UTurnRight
-    else -> Icons.Default.ArrowUpward
+/**
+ * Maneuver sign drawn as a path: the leg the driver takes is bright and the other physical
+ * junction arms are shaded. Uses OSRM's real bearings (`turnDeg`) and roundabout ring geometry
+ * when available, falling back to the modifier table only when geometry is missing.
+ */
+@Composable
+private fun ManeuverSign(
+    maneuver: String,
+    exitNumber: Int,
+    junctionAltDegs: List<Double> = emptyList(),
+    turnDeg: Double? = null,
+    rbEntryDeg: Double? = null,
+    rbExitDeg: Double? = null,
+    modifier: Modifier = Modifier,
+) {
+    val textMeasurer = rememberTextMeasurer()
+    androidx.compose.foundation.Canvas(modifier = modifier) {
+        val bright = Color(0xFF4ADE80)
+        val dim = Color(0xFF35735A)
+        val w = size.width
+        val h = size.height
+        val s = kotlin.math.min(w, h)
+        val sw = s * 0.135f
+        val dimW = sw * 0.62f
+        val cx = w / 2f
+        val margin = s * 0.08f
+        val raw = maneuver.trim().lowercase()
+        val type = when {
+            raw.startsWith("exit roundabout") -> "exit roundabout"
+            raw.startsWith("exit rotary") -> "exit rotary"
+            raw.startsWith("roundabout turn") -> "roundabout turn"
+            raw.startsWith("on ramp") -> "on ramp"
+            raw.startsWith("off ramp") -> "off ramp"
+            raw.startsWith("end of road") -> "end of road"
+            raw.startsWith("new name") -> "new name"
+            else -> raw.substringBefore(' ')
+        }
+        val mod = raw.removePrefix(type).trim()
+
+        // Compass degrees: 0 = up, clockwise positive.
+        fun at(ox: Float, oy: Float, deg: Double, r: Float) = Offset(
+            ox + kotlin.math.sin(Math.toRadians(deg)).toFloat() * r,
+            oy - kotlin.math.cos(Math.toRadians(deg)).toFloat() * r,
+        )
+
+        fun head(
+            tip: Offset,
+            deg: Double,
+            color: Color,
+            hl: Float = sw * 2.25f,
+            hw: Float = sw * 1.45f,
+        ) {
+            val base = at(tip.x, tip.y, deg + 180.0, hl)
+            val a = at(base.x, base.y, deg + 90.0, hw)
+            val b = at(base.x, base.y, deg - 90.0, hw)
+            val p = androidx.compose.ui.graphics.Path()
+            p.moveTo(tip.x, tip.y)
+            p.lineTo(a.x, a.y)
+            p.lineTo(b.x, b.y)
+            p.close()
+            drawPath(p, color)
+        }
+
+        fun straightArrow(from: Offset, to: Offset, color: Color, width: Float) {
+            val lineEnd = at(to.x, to.y, 180.0, width * 2.25f * 0.85f)
+            drawLine(color, from, lineEnd, width, StrokeCap.Round)
+            head(to, 0.0, color)
+        }
+
+        if (raw.contains("roundabout") || raw.contains("rotary")) {
+            // Roundabout glyph uses its own proportions so the exit arrow stem starts at the
+            // rim and the whole arrowhead clears the ring instead of overlapping it.
+            val rsw = s * 0.115f
+            val r = s * 0.18f
+            val cy = h * 0.50f
+            val c = Offset(cx, cy)
+            val ringW = rsw * 0.85f
+            val tipR = s * 0.435f
+            val entryR = s * 0.42f
+            val rbHl = s * 0.17f
+            val rbHw = s * 0.105f
+            // Always draw the ring with entry at the bottom (like map apps do) but keep the
+            // exit positioned at its true clockwise offset from entry.
+            val relExitDeg = if (rbEntryDeg != null && rbExitDeg != null) {
+                ((rbExitDeg - rbEntryDeg + 360.0) % 360.0)
+            } else null
+            val entryDeg = 180.0
+            val exitDeg = relExitDeg?.let { (180.0 + it) % 360.0 } ?: when (exitNumber) {
+                1 -> 270.0
+                2 -> 0.0
+                3 -> 90.0
+                4 -> 135.0
+                5 -> 158.0
+                6 -> 170.0
+                else -> {
+                    if (mod.contains("slight left")) 240.0
+                    else if (mod.contains("left")) 270.0
+                    else if (mod.contains("slight right")) 30.0
+                    else if (mod.contains("right")) 90.0
+                    else if (mod.contains("uturn") || mod.contains("u-turn")) 135.0
+                    else 0.0
+                }
+            }
+            // Shaded full ring, bright entry stem, clockwise arc to the exit, bright exit arrow.
+            drawCircle(dim, r, c, style = Stroke(ringW, cap = StrokeCap.Round))
+            val entryOuter = at(c.x, c.y, entryDeg, entryR)
+            val entryRing = at(c.x, c.y, entryDeg, r)
+            drawLine(bright, entryOuter, entryRing, rsw, StrokeCap.Round)
+            val sweep = ((exitDeg - entryDeg + 360.0) % 360.0).let { if (it < 20.0) it + 360.0 else it }
+            val startCompose = (entryDeg - 90.0 + 360.0) % 360.0
+            drawArc(
+                color = bright,
+                startAngle = startCompose.toFloat(),
+                sweepAngle = sweep.toFloat(),
+                useCenter = false,
+                topLeft = Offset(c.x - r, c.y - r),
+                size = Size(r * 2, r * 2),
+                style = Stroke(rsw, cap = StrokeCap.Round),
+            )
+            val tip = at(c.x, c.y, exitDeg, tipR)
+            val exitRing = at(c.x, c.y, exitDeg, r)
+            val exitLineEnd = at(
+                c.x, c.y, exitDeg,
+                kotlin.math.max(r, tipR - rbHl * 0.85f),
+            )
+            drawLine(bright, exitRing, exitLineEnd, rsw, StrokeCap.Round)
+            head(tip, exitDeg, bright, hl = rbHl, hw = rbHw)
+            if (exitNumber in 1..99) {
+                val badgeR = r * 0.62f
+                drawCircle(Color(0xFFE8F7EF), badgeR, c)
+                val layout = textMeasurer.measure(
+                    text = exitNumber.toString(),
+                    style = TextStyle(
+                        color = Color(0xFF0F3D2E),
+                        fontWeight = FontWeight.Bold,
+                        fontSize = (badgeR * 1.25f).toSp(),
+                    ),
+                )
+                drawText(
+                    textLayoutResult = layout,
+                    topLeft = Offset(c.x - layout.size.width / 2f, c.y - layout.size.height / 2f),
+                )
+            }
+        } else {
+            val isMerge = type == "merge"
+            val isUturn = mod.contains("uturn") || mod.contains("u-turn")
+            val isForkOrRamp = type == "fork" || type == "on ramp" || type == "off ramp"
+            val fallbackDeg = when {
+                mod.contains("slight left") || mod.contains("keep left") -> -34.0
+                mod.contains("slight right") || mod.contains("keep right") -> 34.0
+                mod.contains("sharp left") -> -105.0
+                mod.contains("sharp right") -> 105.0
+                mod.contains("left") -> if (isForkOrRamp) -45.0 else -78.0
+                mod.contains("right") -> if (isForkOrRamp) 45.0 else 78.0
+                else -> 0.0
+            }
+            val hasDir = mod.contains("left") || mod.contains("right")
+            val realDeg = if (turnDeg != null && (!hasDir || kotlin.math.abs(turnDeg) >= 8.0)) {
+                turnDeg.coerceIn(-105.0, 105.0)
+            } else {
+                fallbackDeg
+            }
+            val deg = when {
+                type == "depart" || type == "arrive" || raw == "straight" -> 0.0
+                mod.contains("straight") && !hasDir -> 0.0
+                else -> realDeg
+            }
+
+            when {
+                isMerge -> {
+                    val center = Offset(cx, h * 0.63f)
+                    val brightDeg = if (mod.contains("left")) 146.0 else 214.0
+                    val armLen = s * 0.42f
+                    drawLine(
+                        dim,
+                        at(center.x, center.y, 360.0 - brightDeg, armLen),
+                        center,
+                        dimW,
+                        StrokeCap.Round,
+                    )
+                    drawLine(
+                        bright,
+                        at(center.x, center.y, brightDeg, armLen),
+                        center,
+                        sw,
+                        StrokeCap.Round,
+                    )
+                    straightArrow(center, Offset(cx, margin), bright, sw)
+                }
+                isUturn -> {
+                    val r = s * 0.22f
+                    val cy = h * 0.47f
+                    drawLine(bright, Offset(cx - r, h - margin), Offset(cx - r, cy), sw, StrokeCap.Round)
+                    drawArc(
+                        color = bright,
+                        startAngle = 180f,
+                        sweepAngle = 180f,
+                        useCenter = false,
+                        topLeft = Offset(cx - r, cy - r),
+                        size = Size(r * 2, r * 2),
+                        style = Stroke(sw, cap = StrokeCap.Round),
+                    )
+                    val tip = Offset(cx + r, cy + s * 0.26f)
+                    drawLine(bright, Offset(cx + r, cy), tip, sw, StrokeCap.Round)
+                    head(tip, 180.0, bright)
+                }
+                else -> {
+                    val jy = h * 0.63f
+                    val center = Offset(cx, jy)
+                    val base = Offset(cx, h - margin)
+                    val altDegs = if (deg == 0.0 || type == "depart" || type == "arrive") {
+                        emptyList()
+                    } else {
+                        val fromStep = junctionAltDegs
+                            .filter { kotlin.math.abs(it - deg) > 12.0 }
+                            .take(3)
+                        when {
+                            fromStep.isNotEmpty() -> fromStep
+                            isForkOrRamp || type == "end of road" -> listOf(-deg)
+                            else -> listOf(0.0)
+                        }
+                    }
+                    for (alt in altDegs) {
+                        val a = alt.coerceIn(-125.0, 125.0)
+                        drawLine(
+                            dim,
+                            center,
+                            at(center.x, center.y, a, s * 0.32f),
+                            dimW,
+                            StrokeCap.Round,
+                        )
+                    }
+                    if (kotlin.math.abs(deg) < 1.0) {
+                        straightArrow(base, Offset(cx, margin), bright, sw)
+                    } else {
+                        val cosD = kotlin.math.max(
+                            kotlin.math.cos(Math.toRadians(deg)).toFloat(), 0.15f,
+                        )
+                        val sinAbs = kotlin.math.max(
+                            kotlin.math.abs(kotlin.math.sin(Math.toRadians(deg))).toFloat(), 0.15f,
+                        )
+                        val maxUp = (jy - margin) / cosD
+                        val maxSide = ((w / 2f) - margin) / sinAbs
+                        val len = kotlin.math.min(maxUp, maxSide).coerceIn(s * 0.34f, s * 0.68f)
+                        val cornerR = (sw * 1.0f).coerceAtMost(len * 0.35f)
+                        val entry = Offset(cx, jy + cornerR)
+                        val exitStart = at(center.x, center.y, deg, cornerR)
+                        val tip = at(center.x, center.y, deg, len)
+                        val lineEndDist = kotlin.math.max(cornerR, len - sw * 2.25f * 0.85f)
+                        val lineEnd = at(center.x, center.y, deg, lineEndDist)
+                        val p = androidx.compose.ui.graphics.Path()
+                        p.moveTo(base.x, base.y)
+                        p.lineTo(entry.x, entry.y)
+                        p.quadraticTo(center.x, center.y, exitStart.x, exitStart.y)
+                        p.lineTo(lineEnd.x, lineEnd.y)
+                        drawPath(
+                            path = p,
+                            color = bright,
+                            style = Stroke(sw, cap = StrokeCap.Round, join = StrokeJoin.Round),
+                        )
+                        head(tip, deg, bright)
+                    }
+                }
+            }
+        }
+    }
 }
 
 private fun build3dCarGeoJson(
@@ -1497,40 +1786,30 @@ private fun LaneGuidanceStrip(lanes: List<LaneInfo>) {
         shape = RoundedCornerShape(10.dp),
         color = Color(0xCC0B1320),
     ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text = "${lanes.size} lanes",
-                style = MaterialTheme.typography.labelSmall,
-                color = Color(0xFFA7F3D0),
-            )
-            Spacer(Modifier.height(5.dp))
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                lanes.forEach { lane ->
-                    val icon = when {
-                        lane.directions.any { it.contains("slight left") } -> Icons.Default.TurnSlightLeft
-                        lane.directions.any { it.contains("slight right") } -> Icons.Default.TurnSlightRight
-                        lane.directions.any { it.contains("left") } -> Icons.Default.TurnLeft
-                        lane.directions.any { it.contains("right") } -> Icons.Default.TurnRight
-                        lane.directions.any { it.contains("uturn") } -> Icons.Default.UTurnRight
-                        else -> Icons.Default.ArrowUpward
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = if (lane.active) Color(0xFF22C55E) else Color(0xFF1F2937),
-                    ) {
-                        Icon(
-                            imageVector = icon,
-                            contentDescription = lane.directions.joinToString(","),
-                            tint = if (lane.active) Color.Black else Color(0xFF6B7280),
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp).size(24.dp),
-                        )
-                    }
+            lanes.forEach { lane ->
+                val icon = when {
+                    lane.directions.any { it.contains("slight left") } -> Icons.Default.TurnSlightLeft
+                    lane.directions.any { it.contains("slight right") } -> Icons.Default.TurnSlightRight
+                    lane.directions.any { it.contains("left") } -> Icons.Default.TurnLeft
+                    lane.directions.any { it.contains("right") } -> Icons.Default.TurnRight
+                    lane.directions.any { it.contains("uturn") } -> Icons.Default.UTurnRight
+                    else -> Icons.Default.ArrowUpward
+                }
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = if (lane.active) Color(0xFF22C55E) else Color(0xFF1F2937),
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = lane.directions.joinToString(","),
+                        tint = if (lane.active) Color.Black else Color(0xFF6B7280),
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp).size(22.dp),
+                    )
                 }
             }
         }

@@ -64,6 +64,17 @@ data class RouteStep(
     val maneuverModifier: String = "",
     val destinations: String = "",
     val exits: String = "",
+    /** OSRM `maneuver.exit`: which roundabout exit to take (0 when not a roundabout). */
+    val exitNumber: Int = 0,
+    /** Relative angles of other physical road arms at `intersections[0]` (drawn shaded). */
+    val junctionAltDegs: List<Double> = emptyList(),
+    val roadName: String = "",
+    /** OSRM maneuver bearings (compass degrees); their delta is the real turn angle. */
+    val bearingBeforeDeg: Double? = null,
+    val bearingAfterDeg: Double? = null,
+    /** Compass angles from the roundabout centre to entry/exit nodes (real ring geometry). */
+    val roundaboutEntryDeg: Double? = null,
+    val roundaboutExitDeg: Double? = null,
     val hasTunnelClass: Boolean = false,
     val hints: List<RoadHint> = emptyList(),
 )
@@ -72,6 +83,7 @@ data class RouteStep(
 fun isGuidanceNoOp(step: RouteStep): Boolean {
     val m = step.maneuver.trim()
     val type = when {
+        m.startsWith("exit roundabout") || m.startsWith("exit rotary") -> "exit roundabout"
         m.startsWith("new name") -> "new name"
         m.startsWith("on ramp") -> "on ramp"
         m.startsWith("off ramp") -> "off ramp"
@@ -81,7 +93,7 @@ fun isGuidanceNoOp(step: RouteStep): Boolean {
     }
     val modifier = m.removePrefix(type).trim()
     return type == "depart" || type == "continue" || type == "new name" ||
-        (type == "turn" && modifier == "straight")
+        type == "exit roundabout" || (type == "turn" && modifier == "straight")
 }
 
 fun meaningfulStepIndices(steps: List<RouteStep>): List<Int> {
@@ -398,9 +410,21 @@ object MalaysiaOsmClient {
                             val ref = st.optString("ref", "").trim()
                             val destinations = st.optString("destinations", "").trim()
                             val exits = st.optString("exits", "").trim()
-                            val instruction = buildInstruction(type, mod, street)
+                            val exitNumber = man.optInt("exit", 0)
+                            val instruction = buildInstruction(type, mod, street, exitNumber)
                             val maneuverStr = if (mod.isNotBlank()) "$type $mod" else type
                             val intersections = st.optJSONArray("intersections")
+                            val isRoundaboutStep = type.contains("roundabout") || type.contains("rotary")
+                            val junctionAltDegs = if (isRoundaboutStep) {
+                                emptyList()
+                            } else {
+                                parseJunctionAltDegs(intersections, man)
+                            }
+                            val rbAngles = if (isRoundaboutStep) parseRoundaboutAngles(st) else null
+                            val bearingBefore =
+                                if (man.has("bearing_before")) man.optDouble("bearing_before") else null
+                            val bearingAfter =
+                                if (man.has("bearing_after")) man.optDouble("bearing_after") else null
                             val lanes = parseOsrmLanes(intersections)
                             val hasToll = hasTollIntersection(intersections) || isMalaysianTollRoad(ref, street)
                             val hasTunnel = hasClassIntersection(intersections, "tunnel")
@@ -426,6 +450,13 @@ object MalaysiaOsmClient {
                                     maneuverModifier = mod.take(32),
                                     destinations = destinations.take(120),
                                     exits = exits.take(32),
+                                    exitNumber = exitNumber,
+                                    junctionAltDegs = junctionAltDegs,
+                                    roadName = street.take(120),
+                                    bearingBeforeDeg = bearingBefore,
+                                    bearingAfterDeg = bearingAfter,
+                                    roundaboutEntryDeg = rbAngles?.first,
+                                    roundaboutExitDeg = rbAngles?.second,
                                     hasTunnelClass = hasTunnel,
                                     hints = hints,
                                 )
@@ -433,18 +464,19 @@ object MalaysiaOsmClient {
                         }
                     }
 
-                    if (geometry.size >= 2 && steps.isNotEmpty()) {
+                    val mergedSteps = mergeRoundaboutExitSteps(steps)
+                    if (geometry.size >= 2 && mergedSteps.isNotEmpty()) {
                         val routeId = "osm-${System.currentTimeMillis()}-$rIdx"
                         val distanceM = r.optDouble("distance", 0.0)
                         val durationSec = r.optDouble("duration", 0.0)
-                        val ka2Json = buildKa2RouteJson(routeId, geometry, steps, distanceM, durationSec)
+                        val ka2Json = buildKa2RouteJson(routeId, geometry, mergedSteps, distanceM, durationSec)
                         result.add(
                             OsmRoute(
                                 routeId = routeId,
                                 distanceM = distanceM,
                                 durationSec = durationSec,
                                 geometry = geometry,
-                                steps = steps,
+                                steps = mergedSteps,
                                 ka2JsonBytes = ka2Json,
                             )
                         )
@@ -486,6 +518,142 @@ object MalaysiaOsmClient {
     /** Signed angle difference in [-180, 180] from [fromDeg] to [toDeg]. */
     private fun signedAngleDelta(fromDeg: Double, toDeg: Double): Double {
         return ((toDeg - fromDeg + 540.0) % 360.0) - 180.0
+    }
+
+    /**
+     * Extracts the relative angles of the other physical road arms at `intersections[0]` so
+     * shaded non-navigation paths (including one-way cross streets at T-junctions) match the map.
+     */
+    private fun parseJunctionAltDegs(
+        intersections: JSONArray?,
+        maneuverObj: JSONObject,
+    ): List<Double> {
+        val inter0 = intersections?.optJSONObject(0) ?: return emptyList()
+        val bearingsArr = inter0.optJSONArray("bearings") ?: return emptyList()
+        val inIdx = if (inter0.has("in")) inter0.optInt("in", -1) else -1
+        val outIdx = if (inter0.has("out")) inter0.optInt("out", -1) else -1
+        val bearingAfter =
+            if (maneuverObj.has("bearing_after")) maneuverObj.optDouble("bearing_after") else null
+
+        val approachHeading: Double = when {
+            inIdx in 0 until bearingsArr.length() -> (bearingsArr.optDouble(inIdx) + 180.0) % 360.0
+            maneuverObj.has("bearing_before") -> maneuverObj.optDouble("bearing_before")
+            else -> return emptyList()
+        }
+
+        // The arm matching `bearing_after` is the road we take; exclude it so only other arms are shaded.
+        val chosen: Int = run {
+            if (bearingAfter != null) {
+                var best = -1
+                var bestDiff = 25.0
+                for (b in 0 until bearingsArr.length()) {
+                    if (b == inIdx) continue
+                    val diff = abs(signedAngleDelta(bearingsArr.optDouble(b), bearingAfter))
+                    if (diff < bestDiff) {
+                        bestDiff = diff
+                        best = b
+                    }
+                }
+                if (best >= 0) return@run best
+            }
+            if (outIdx in 0 until bearingsArr.length() && outIdx != inIdx) outIdx else -1
+        }
+
+        val altDegs = ArrayList<Double>()
+        for (b in 0 until bearingsArr.length()) {
+            if (b == inIdx || b == chosen) continue
+            val rel = signedAngleDelta(approachHeading, bearingsArr.optDouble(b))
+            if (abs(rel) > 125.0) continue
+            if (altDegs.any { abs(it - rel) < 10.0 }) continue
+            altDegs.add(rel)
+        }
+        return altDegs.sortedBy { abs(it) }.take(3)
+    }
+
+    /**
+     * Fits a circle to the roundabout step geometry and returns the compass angles (0 = up,
+     * clockwise) of the entry and exit nodes relative to the ring centre, so the icon matches
+     * the real roundabout rather than a hardcoded exit-position table.
+     */
+    private fun parseRoundaboutAngles(stepObj: JSONObject): Pair<Double, Double>? {
+        val coords = stepObj.optJSONObject("geometry")?.optJSONArray("coordinates") ?: return null
+        val n = coords.length()
+        if (n < 3) return null
+        val lat0 = coords.getJSONArray(0).optDouble(1, Double.NaN)
+        val lon0 = coords.getJSONArray(0).optDouble(0, Double.NaN)
+        if (lat0.isNaN() || lon0.isNaN()) return null
+        val cosLat = kotlin.math.cos(Math.toRadians(lat0))
+        val xs = DoubleArray(n)
+        val ys = DoubleArray(n)
+        for (i in 0 until n) {
+            val pt = coords.getJSONArray(i)
+            xs[i] = (pt.optDouble(0) - lon0) * 111320.0 * cosLat
+            ys[i] = (pt.optDouble(1) - lat0) * 110540.0
+        }
+        val mid = n / 2
+        val center = circumcenter(xs[0], ys[0], xs[mid], ys[mid], xs[n - 1], ys[n - 1])
+            ?: return null
+        val (cx, cy) = center
+        val radius = kotlin.math.hypot(xs[0] - cx, ys[0] - cy)
+        if (radius < 3.0 || radius > 300.0) return null
+        fun angleAt(i: Int): Double =
+            (Math.toDegrees(kotlin.math.atan2(xs[i] - cx, ys[i] - cy)) + 360.0) % 360.0
+        return angleAt(0) to angleAt(n - 1)
+    }
+
+    private fun circumcenter(
+        ax: Double, ay: Double,
+        bx: Double, by: Double,
+        cx: Double, cy: Double,
+    ): Pair<Double, Double>? {
+        val d = 2.0 * (ax * (by - cy) + bx * (cy - ay) + cx * (ay - by))
+        if (abs(d) < 1e-6) return null
+        val a2 = ax * ax + ay * ay
+        val b2 = bx * bx + by * by
+        val c2 = cx * cx + cy * cy
+        val ux = (a2 * (by - cy) + b2 * (cy - ay) + c2 * (ay - by)) / d
+        val uy = (a2 * (cx - bx) + b2 * (ax - cx) + c2 * (bx - ax)) / d
+        return ux to uy
+    }
+
+    /**
+     * OSRM emits a roundabout step (entry + ring traversal) followed by an `exit roundabout`
+     * step (exit node + exit road name). Fold the exit step into the roundabout step so the
+     * banner shows one instruction with the exit road name and no duplicate "continue" step.
+     */
+    private fun mergeRoundaboutExitSteps(steps: List<RouteStep>): List<RouteStep> {
+        if (steps.isEmpty()) return steps
+        val out = ArrayList<RouteStep>(steps.size)
+        var i = 0
+        while (i < steps.size) {
+            val st = steps[i]
+            val next = steps.getOrNull(i + 1)
+            val isRb = st.maneuverType.contains("roundabout") || st.maneuverType.contains("rotary")
+            val isExit = next != null && (
+                next.maneuverType == "exit roundabout" || next.maneuverType == "exit rotary"
+                )
+            if (isRb && next != null && isExit) {
+                val exitName = next.roadName
+                out.add(
+                    st.copy(
+                        distanceM = st.distanceM + next.distanceM,
+                        durationSec = st.durationSec + next.durationSec,
+                        instruction = buildInstruction(
+                            st.maneuverType, st.maneuverModifier, exitName, st.exitNumber,
+                        ),
+                        roadName = exitName.ifBlank { st.roadName },
+                        destinations = st.destinations.ifBlank { next.destinations },
+                        exits = st.exits.ifBlank { next.exits },
+                        hints = st.hints + next.hints,
+                    )
+                )
+                i += 2
+            } else {
+                out.add(st)
+                i += 1
+            }
+        }
+        return out
     }
 
     /**
@@ -633,13 +801,21 @@ object MalaysiaOsmClient {
             .trim()
     }
 
-    private fun buildInstruction(type: String, modifier: String, street: String): String {
+    private fun buildInstruction(
+        type: String,
+        modifier: String,
+        street: String,
+        exitNumber: Int = 0,
+    ): String {
         val onto = if (street.isNotBlank()) " onto $street" else ""
         return when (type) {
             "depart" -> "Head ${modifier.ifBlank { "straight" }}$onto"
             "arrive" -> "You have arrived at your destination"
             "new name", "continue" -> "Continue$onto"
-            "roundabout", "rotary" -> "Enter roundabout and take exit$onto"
+            "roundabout", "rotary", "roundabout turn" -> {
+                if (exitNumber > 0) "Take the ${ordinal(exitNumber)} exit$onto"
+                else "At the roundabout, go ${modifier.replace("-", " ").ifBlank { "straight" }}$onto"
+            }
             "merge" -> "Merge ${modifier.ifBlank { "" }}$onto".trim()
             "fork" -> "Keep ${modifier.ifBlank { "straight" }} at the fork$onto"
             "on ramp", "off ramp" -> "Take ramp ${modifier.ifBlank { "" }}$onto".trim()
@@ -652,6 +828,14 @@ object MalaysiaOsmClient {
                 if (dir == "straight") "Continue$onto" else "Turn $dir$onto"
             }
         }
+    }
+
+    private fun ordinal(n: Int): String = when {
+        n % 100 in 11..13 -> "${n}th"
+        n % 10 == 1 -> "${n}st"
+        n % 10 == 2 -> "${n}nd"
+        n % 10 == 3 -> "${n}rd"
+        else -> "${n}th"
     }
 
     private fun buildKa2RouteJson(
@@ -738,6 +922,7 @@ object MalaysiaOsmClient {
             put("text", st.instruction.take(256))
             put("type", st.maneuverType.take(32))
             put("modifier", st.maneuverModifier.take(32))
+            if (st.exitNumber > 0) put("exit", st.exitNumber)
         })
         if (secondaryText.isNotBlank()) {
             banner.put("secondary", JSONObject().apply { put("text", "Then ${secondaryText.take(200)}") })

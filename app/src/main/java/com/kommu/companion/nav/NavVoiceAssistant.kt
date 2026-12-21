@@ -46,12 +46,24 @@ class NavVoiceAssistant(context: Context) : TextToSpeech.OnInitListener {
         if (key == lastSpokenKey) return
         lastSpokenKey = key
 
+        val spoken = spokenOrdinals(instruction)
         val phrase = if (bucket == "now") {
-            instruction
+            spoken
         } else {
-            "In ${spokenDistance(distanceToStepM)}, $instruction"
+            "In ${spokenDistance(distanceToStepM)}, $spoken"
         }
         tts?.speak(phrase, TextToSpeech.QUEUE_FLUSH, null, key)
+    }
+
+    /** Some TTS engines read "2nd" as "2 n d"; spell small ordinals out for natural speech. */
+    private fun spokenOrdinals(text: String): String {
+        val words = mapOf(
+            "1st" to "first", "2nd" to "second", "3rd" to "third", "4th" to "fourth",
+            "5th" to "fifth", "6th" to "sixth", "7th" to "seventh", "8th" to "eighth",
+            "9th" to "ninth", "10th" to "tenth",
+        )
+        return Regex("\\b(1st|2nd|3rd|4th|5th|6th|7th|8th|9th|10th)\\b")
+            .replace(text) { words[it.value] ?: it.value }
     }
 
     private fun spokenDistance(meters: Double): String {
