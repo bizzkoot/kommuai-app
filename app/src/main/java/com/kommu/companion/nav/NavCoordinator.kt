@@ -22,6 +22,8 @@ data class NavUiState(
     val activeRoute: OsmRoute? = null,
     val currentStepIndex: Int = 0,
     val nextStepIndex: Int = -1,
+    /** True while the user is peeking a step via the prev/next buttons. */
+    val previewingStep: Boolean = false,
     val nextInstruction: String = "",
     val afterNextInstruction: String = "",
     val distanceToTurnM: Double = 0.0,
@@ -88,6 +90,8 @@ class NavCoordinator(
     private var stepCum = DoubleArray(0)
     private var preparedHints: List<Pair<Double, RoadHint>> = emptyList()
     private var lastProgressM = 0.0
+    private var previewStepIndex: Int = -1
+    private var liveStepIndex: Int = -1
     private var lastLat = 0.0
     private var lastLon = 0.0
     private var hasPosition = false
@@ -403,6 +407,8 @@ class NavCoordinator(
     }
 
     fun clearNavigation() {
+        previewStepIndex = -1
+        liveStepIndex = -1
         _uiState.update {
             it.copy(
                 selectedDestination = null,
@@ -412,6 +418,7 @@ class NavCoordinator(
                 activeRoute = null,
                 currentStepIndex = 0,
                 nextStepIndex = -1,
+                previewingStep = false,
                 nextInstruction = "",
                 afterNextInstruction = "",
                 distanceToTurnM = 0.0,
@@ -554,14 +561,17 @@ class NavCoordinator(
         val route = _uiState.value.activeRoute ?: return
         val meaningful = meaningfulStepIndices(route)
         if (meaningful.isEmpty()) return
-        val cur = meaningful.indexOf(_uiState.value.currentStepIndex).let { if (it < 0) 0 else it }
+        val base = if (previewStepIndex >= 0) previewStepIndex else _uiState.value.currentStepIndex
+        val cur = meaningful.indexOf(base).let { if (it < 0) 0 else it }
         val pos = (cur + delta).coerceIn(0, meaningful.lastIndex)
         val idx = meaningful[pos]
+        previewStepIndex = idx
         val after = meaningful.getOrNull(pos + 1) ?: -1
         _uiState.update {
             it.copy(
                 currentStepIndex = idx,
                 nextStepIndex = after,
+                previewingStep = true,
                 nextInstruction = route.steps[idx].instruction,
                 afterNextInstruction = if (after >= 0) route.steps[after].instruction else "",
                 distanceToTurnM = (stepCum.getOrElse(idx) { 0.0 } - lastProgressM).coerceAtLeast(0.0),
@@ -668,6 +678,8 @@ class NavCoordinator(
         lastProgressM = 0.0
         lastGoodGpsAtMs = 0L
         lastDeadReckonTickMs = 0L
+        previewStepIndex = -1
+        liveStepIndex = -1
     }
 
     /** (distance along the route, distance off the route) for a GPS point. */
@@ -768,13 +780,29 @@ class NavCoordinator(
             }
         }
 
+        if (liveStepIndex != upcomingIdx) {
+            liveStepIndex = upcomingIdx
+            previewStepIndex = -1
+        }
+        val displayIdx = if (previewStepIndex >= 0) previewStepIndex else upcomingIdx
+        val displayAfter = if (previewStepIndex >= 0) {
+            meaningful.firstOrNull { it > previewStepIndex } ?: -1
+        } else {
+            afterIdx
+        }
+        val displayDist = if (previewStepIndex >= 0) {
+            (stepCum.getOrElse(previewStepIndex) { 0.0 } - cum).coerceAtLeast(0.0)
+        } else {
+            distToTurn
+        }
         _uiState.update {
             it.copy(
-                currentStepIndex = upcomingIdx,
-                nextStepIndex = afterIdx,
-                nextInstruction = steps[upcomingIdx].instruction,
-                afterNextInstruction = if (afterIdx >= 0) steps[afterIdx].instruction else "",
-                distanceToTurnM = distToTurn,
+                currentStepIndex = displayIdx,
+                nextStepIndex = displayAfter,
+                previewingStep = previewStepIndex >= 0,
+                nextInstruction = steps.getOrNull(displayIdx)?.instruction.orEmpty(),
+                afterNextInstruction = if (displayAfter >= 0) steps.getOrNull(displayAfter)?.instruction.orEmpty() else "",
+                distanceToTurnM = displayDist,
                 remainingDistanceM = remainingM,
                 remainingDurationSec = remainingDurationSec(route, cum),
                 offRoute = offRouteM > 60.0,

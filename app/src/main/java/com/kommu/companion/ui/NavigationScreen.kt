@@ -495,7 +495,7 @@ fun NavigationScreen(navCoordinator: NavCoordinator) {
                                 1 -> 500.0
                                 else -> 400.0
                             }
-                            val isStraightAhead = bannerDistance > turnPreviewThresholdM
+                            val isStraightAhead = !navState.previewingStep && bannerDistance > turnPreviewThresholdM
                             val displayPrimary = if (isStraightAhead && bannerPrimary.isNotBlank()) {
                                 val shortNext = MalaysiaOsmClient.abbreviateMalayRoad(bannerPrimary)
                                     .replaceFirstChar { it.lowercase() }
@@ -572,6 +572,7 @@ fun NavigationScreen(navCoordinator: NavCoordinator) {
                                 verticalArrangement = Arrangement.spacedBy(3.dp),
                             ) {
                                 var primaryFontSize by remember(displayPrimary) { mutableStateOf(21.sp) }
+                                var primaryMaxLines by remember(displayPrimary) { mutableStateOf(2) }
                                 Text(
                                     text = displayPrimary,
                                     style = MaterialTheme.typography.titleLarge.copy(
@@ -580,11 +581,19 @@ fun NavigationScreen(navCoordinator: NavCoordinator) {
                                     ),
                                     fontWeight = FontWeight.Bold,
                                     color = Color.White,
-                                    maxLines = 2,
+                                    maxLines = primaryMaxLines,
                                     overflow = TextOverflow.Ellipsis,
                                     onTextLayout = { result ->
-                                        if (result.lineCount > 2 && primaryFontSize > 18.sp) {
-                                            primaryFontSize = 18.sp
+                                        // `maxLines` caps lineCount, so overflow must be detected via
+                                        // ellipsis/visual overflow rather than lineCount.
+                                        val ellipsized = result.lineCount > 0 &&
+                                            result.isLineEllipsized(result.lineCount - 1)
+                                        if (result.hasVisualOverflow || ellipsized) {
+                                            if (primaryFontSize > 16.sp) {
+                                                primaryFontSize = (primaryFontSize.value - 1).sp
+                                            } else if (primaryMaxLines < 3) {
+                                                primaryMaxLines = 3
+                                            }
                                         }
                                     },
                                 )
@@ -604,6 +613,7 @@ fun NavigationScreen(navCoordinator: NavCoordinator) {
                                 }
                                 val formattedSecondary = if (bannerSecondary.isNotBlank()) {
                                     MalaysiaOsmClient.abbreviateMalayRoad(bannerSecondary)
+                                        .replace("You have arrived at your destination", "Arrive at destination")
                                         .replace(Regex("(?i)\\bonto\\s+(.+)$")) { m -> "[${m.groupValues[1].trim()}]" }
                                 } else {
                                     ""
@@ -1572,10 +1582,23 @@ private fun ManeuverSign(
             } else {
                 fallbackDeg
             }
+            // Real angles can be tiny (e.g. a 10° fork); keep the glyph readable by enforcing a
+            // minimum bend per modifier class while preserving the real direction/sign.
+            val minDeg = when {
+                !hasDir -> 0.0
+                mod.contains("sharp") -> 85.0
+                mod.contains("slight") || mod.contains("keep") -> 30.0
+                else -> 55.0
+            }
+            val readableDeg = if (hasDir && kotlin.math.abs(realDeg) < minDeg) {
+                (if (mod.contains("left")) -minDeg else minDeg)
+            } else {
+                realDeg
+            }
             val deg = when {
                 type == "depart" || type == "arrive" || raw == "straight" -> 0.0
                 mod.contains("straight") && !hasDir -> 0.0
-                else -> realDeg
+                else -> readableDeg
             }
 
             when {
