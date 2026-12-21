@@ -18,6 +18,8 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -282,7 +284,8 @@ fun NavigationScreen(navCoordinator: NavCoordinator) {
             // Quick Saved Places: Home, Work, Favourites (tap to go, long-press to edit/clear)
             if (navState.activeRoute == null && !navState.isRoutePreview && pendingPin == null) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    // scrollable: unbounded child width stops the last chip from being squeezed and wrapped
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -362,7 +365,7 @@ fun NavigationScreen(navCoordinator: NavCoordinator) {
                 navState.searchResults.isEmpty() && navState.savedPlaces.recents.isNotEmpty()
             ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
