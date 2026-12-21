@@ -99,6 +99,9 @@ class NavCoordinator(
     private var lastDeadReckonTickMs = 0L
     private var offRouteSinceMs = 0L
     private var lastRerouteAtMs = 0L
+    private var rerouteHoldUntilMs = 0L
+    private var rerouteHoldLat = 0.0
+    private var rerouteHoldLon = 0.0
     private var rerouting = false
     private var arrivalAnnounced = false
     private var startupAdoptDone = false
@@ -263,6 +266,8 @@ class NavCoordinator(
         prepareRoute(route)
         arrivalAnnounced = false
         offRouteSinceMs = 0L
+        lastRerouteAtMs = 0L
+        rerouteHoldUntilMs = 0L
         val currentIdx = firstMeaningfulIndex(route)
         val nextIdx = nextMeaningfulIndex(route, currentIdx)
         val instruction = route.steps.getOrNull(currentIdx)?.instruction.orEmpty()
@@ -443,6 +448,8 @@ class NavCoordinator(
         lastDeadReckonTickMs = 0L
         arrivalAnnounced = false
         offRouteSinceMs = 0L
+        lastRerouteAtMs = 0L
+        rerouteHoldUntilMs = 0L
         ka2Repo.navClearStops()
     }
 
@@ -454,6 +461,8 @@ class NavCoordinator(
     private companion object {
         const val SIM_SUBSTEPS = 10
         const val SIM_STEP_SECONDS = 1.0 / SIM_SUBSTEPS
+        const val REROUTE_HOLD_MS = 30_000L
+        const val REROUTE_HOLD_DISTANCE_M = 40.0
     }
 
     /** Sim button cycle: idle -> running ("Pause") -> paused at this exact spot ("Stop") -> idle. */
@@ -849,9 +858,17 @@ class NavCoordinator(
             return
         }
         if (now - offRouteSinceMs < 5000 || now - lastRerouteAtMs < 15000 || rerouting) return
+        // Same-route guard (mirrors KA2 navigationd SAME_ROUTE_REROUTE_HOLD): a fresh route that still
+        // reads as off-route from GPS drift must not re-reroute in place and re-announce in a loop.
+        if (now < rerouteHoldUntilMs &&
+            MalaysiaOsmClient.distanceMeters(lat, lon, rerouteHoldLat, rerouteHoldLon) < REROUTE_HOLD_DISTANCE_M
+        ) return
         val dest = _uiState.value.selectedDestination ?: return
         lastRerouteAtMs = now
         offRouteSinceMs = 0L
+        rerouteHoldLat = lat
+        rerouteHoldLon = lon
+        rerouteHoldUntilMs = now + REROUTE_HOLD_MS
         val opts = _uiState.value
         scope.launch {
             rerouting = true
