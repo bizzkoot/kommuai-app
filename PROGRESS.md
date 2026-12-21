@@ -239,3 +239,8 @@
 - **Step preview pinning (`NavCoordinator.kt`):** tapping Previous/Next Step now pins the previewed step (new `previewingStep` UI flag) instead of being overwritten by the next GPS `updateGuidance` tick; it stays pinned until live progress advances to a new step or the route is replaced/cleared. Banner skips the "Continue, then …" straight-ahead override while previewing.
 - **Icon readability:** minimum bend per modifier class (`sharp ≥ 85°`, `slight/keep ≥ 30°`, `turn ≥ 55°`) so shallow real OSRM angles (e.g. a 10° fork) still draw as a visible fork/turn; sign still follows the modifier.
 - **Verified on emulator (`Pixel_6_API_34`):** `gradle assembleDebug` → `BUILD SUCCESSFUL`; Next/Prev pinned across multiple GPS ticks, Sim auto-unpinned when the live step advanced, fork glyph + long banner screenshot confirmed.
+
+### Session 19 — 2026-12-21 — Lane Guidance Matches the Current Maneuver
+- **Bug:** banner showed a right turn at a T-junction while the lane strip highlighted left+straight. `parseOsrmLanes` scanned a step's `intersections` from last to first, so it returned lane data from a downstream junction inside the step (Jalan P1: intersection[0] = `[right]`, intersection[5] 509 m later = `[straight,left]`/`[straight]`); the UI also fell back to `nextStep.lanes`.
+- **Fix:** `parseOsrmLanes(intersections, maneuver)` now picks the lane-bearing intersection closest to the maneuver location (60 m tolerance for micro-nodes) and `activeLanes` no longer borrows `nextStep` lanes.
+- **Verified on emulator:** `At the end of the road, turn right onto Jln P1` lane strip now shows a single right arrow matching the sign; next step `Psrn Kemajuan` shows straight/straight/right(dim). Build `BUILD SUCCESSFUL`.

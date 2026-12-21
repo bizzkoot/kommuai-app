@@ -455,7 +455,6 @@ fun NavigationScreen(navCoordinator: NavCoordinator) {
             // Active Turn-by-Turn Guidance Banner (Clean Top Guidance Card)
             navState.activeRoute?.let { route ->
                 val currentStep = route.steps.getOrNull(navState.currentStepIndex)
-                val nextStep = route.steps.getOrNull(navState.nextStepIndex)
                 val hint = navState.upcomingHint
                 val hintDist = navState.upcomingHintDistanceM
                 val speedKph = gps.speedMps * 3.6
@@ -465,9 +464,7 @@ fun NavigationScreen(navCoordinator: NavCoordinator) {
                     hint != null && hint.lanes.isNotEmpty() && hintDist <= laneThresholdM && hintDist < navState.distanceToTurnM ->
                         hint.lanes
                     navState.distanceToTurnM <= laneThresholdM ->
-                        currentStep?.lanes?.takeIf { it.isNotEmpty() }
-                            ?: nextStep?.lanes?.takeIf { it.isNotEmpty() }
-                            ?: emptyList()
+                        currentStep?.lanes.orEmpty()
                     else -> emptyList()
                 }
                 // Mirror KA2's `nv` banner only when it is driving the SAME route we drew on the map

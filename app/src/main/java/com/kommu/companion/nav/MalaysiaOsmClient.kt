@@ -425,7 +425,7 @@ object MalaysiaOsmClient {
                                 if (man.has("bearing_before")) man.optDouble("bearing_before") else null
                             val bearingAfter =
                                 if (man.has("bearing_after")) man.optDouble("bearing_after") else null
-                            val lanes = parseOsrmLanes(intersections)
+                            val lanes = parseOsrmLanes(intersections, man)
                             val hasToll = hasTollIntersection(intersections) || isMalaysianTollRoad(ref, street)
                             val hasTunnel = hasClassIntersection(intersections, "tunnel")
                             val hints = parseIntersectionHints(
@@ -489,14 +489,35 @@ object MalaysiaOsmClient {
         }
     }
 
-    private fun parseOsrmLanes(intersections: JSONArray?): List<LaneInfo> {
+    /**
+     * Lane guidance for the step's own maneuver: use the intersection at the maneuver location
+     * (allowing a small offset for micro-nodes), never a later junction along a long step.
+     * Scanning from the last intersection used to show lanes for a junction far ahead.
+     */
+    private fun parseOsrmLanes(intersections: JSONArray?, maneuver: JSONObject): List<LaneInfo> {
         if (intersections == null || intersections.length() == 0) return emptyList()
-        for (i in (intersections.length() - 1) downTo 0) {
-            val lanesArr = intersections.optJSONObject(i)?.optJSONArray("lanes") ?: continue
-            val parsed = parseLaneArray(lanesArr)
-            if (parsed.isNotEmpty()) return parsed
+        val mLoc = maneuver.optJSONArray("location") ?: return emptyList()
+        val mLon = mLoc.optDouble(0, Double.NaN)
+        val mLat = mLoc.optDouble(1, Double.NaN)
+        if (mLat.isNaN() || mLon.isNaN()) return emptyList()
+        var bestIdx = -1
+        var bestDist = 60.0
+        for (i in 0 until intersections.length()) {
+            val inter = intersections.optJSONObject(i) ?: continue
+            val loc = inter.optJSONArray("location") ?: continue
+            val lon = loc.optDouble(0, Double.NaN)
+            val lat = loc.optDouble(1, Double.NaN)
+            if (lat.isNaN() || lon.isNaN()) continue
+            val parsed = parseLaneArray(inter.optJSONArray("lanes"))
+            if (parsed.isEmpty()) continue
+            val d = distanceMeters(mLat, mLon, lat, lon)
+            if (d < bestDist) {
+                bestDist = d
+                bestIdx = i
+            }
         }
-        return emptyList()
+        if (bestIdx < 0) return emptyList()
+        return parseLaneArray(intersections.optJSONObject(bestIdx)?.optJSONArray("lanes"))
     }
 
     private fun parseLaneArray(lanesArr: JSONArray?): List<LaneInfo> {
