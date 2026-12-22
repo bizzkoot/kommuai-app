@@ -299,6 +299,40 @@ fun DriveHudScreen(
                 }
             }
 
+            // Advisory steering-limit alert (KA2 lateral controller cannot hold this corner at speed)
+            if (navState.steerTakeoverText.isNotBlank()) {
+                val urgent = navState.steerTakeoverUrgent
+                Surface(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 140.dp, start = 14.dp, end = 14.dp)
+                        .fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (urgent) Color(0xF27F1D1D) else Color(0xF278350F),
+                    border = androidx.compose.foundation.BorderStroke(2.dp, if (urgent) Color(0xFFEF4444) else Color(0xFFF59E0B)),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = navState.steerTakeoverText,
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color.White,
+                            maxLines = 1,
+                        )
+                        Text(
+                            text = navState.steerTakeoverDetail,
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (urgent) Color(0xFFFECACA) else Color(0xFFFDE68A),
+                            maxLines = 2,
+                        )
+                    }
+                }
+            }
+
             // Standby / Off-road hint
             if (rawDrive.path.x.isEmpty()) {
                 Text(

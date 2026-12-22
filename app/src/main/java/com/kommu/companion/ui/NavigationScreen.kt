@@ -730,6 +730,35 @@ fun NavigationScreen(navCoordinator: NavCoordinator) {
                         }
                     }
                 }
+                if (navState.steerTakeoverText.isNotBlank()) {
+                    val urgent = navState.steerTakeoverUrgent
+                    Card(
+                        shape = RoundedCornerShape(12.dp),
+                        colors = CardDefaults.cardColors(
+                            containerColor = if (urgent) Color(0xF07F1D1D) else Color(0xF078350F),
+                        ),
+                        border = BorderStroke(2.dp, if (urgent) Color(0xFFEF4444) else Color(0xFFF59E0B)),
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = navState.steerTakeoverText,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = Color.White,
+                                maxLines = 1,
+                            )
+                            Text(
+                                text = navState.steerTakeoverDetail,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (urgent) Color(0xFFFECACA) else Color(0xFFFDE68A),
+                                maxLines = 2,
+                            )
+                        }
+                    }
+                }
             }
         }
 

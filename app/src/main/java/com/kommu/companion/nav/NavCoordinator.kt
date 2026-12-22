@@ -35,6 +35,9 @@ data class NavUiState(
     val isDeadReckoning: Boolean = false,
     val ka2FeedbackWarning: String = "",
     val ka2SlopeLabel: String = "",
+    val steerTakeoverText: String = "",
+    val steerTakeoverDetail: String = "",
+    val steerTakeoverUrgent: Boolean = false,
     val voiceMuted: Boolean = false,
     val useMalayVoice: Boolean = false,
     val avoidTolls: Boolean = false,
@@ -87,6 +90,8 @@ class NavCoordinator(
 
     // Route progress (see prepareRoute / projectOnRoute)
     private var routeCum = DoubleArray(0)
+    private var routeCurv = DoubleArray(0)
+    private var lastSteerAlertKey = ""
     private var stepCum = DoubleArray(0)
     private var preparedHints: List<Pair<Double, RoadHint>> = emptyList()
     private var lastProgressM = 0.0
@@ -435,12 +440,17 @@ class NavCoordinator(
                 isDeadReckoning = false,
                 ka2FeedbackWarning = "",
                 ka2SlopeLabel = "",
+                steerTakeoverText = "",
+                steerTakeoverDetail = "",
+                steerTakeoverUrgent = false,
                 statusText = "Navigation cleared",
             )
         }
         stopSimulation()
         lastHandledRequestId = ""
         routeCum = DoubleArray(0)
+        routeCurv = DoubleArray(0)
+        lastSteerAlertKey = ""
         stepCum = DoubleArray(0)
         preparedHints = emptyList()
         lastProgressM = 0.0
@@ -675,6 +685,8 @@ class NavCoordinator(
                 g[i - 1].latitude, g[i - 1].longitude, g[i].latitude, g[i].longitude,
             )
         }
+        routeCurv = SteerLimitAlert.curvatureProfile(g, routeCum)
+        lastSteerAlertKey = ""
         stepCum = DoubleArray(route.steps.size) { i ->
             val s = route.steps[i]
             projectOnRoute(route, s.latitude, s.longitude).first
@@ -789,6 +801,30 @@ class NavCoordinator(
             }
         }
 
+        // Advisory steering-limit alert: compare current speed with the corner curvature ahead.
+        var steerTakeover: SteerTakeoverWarning? = null
+        if (route.geometry.size >= 3 && routeCurv.size == route.geometry.size && speedMps >= 2.5) {
+            val horizon = SteerLimitAlert.horizonForSpeed(speedMps)
+            val (maxCurv, cornerIdx) = SteerLimitAlert.maxCurvatureAhead(
+                routeCurv, routeCum, cum + 2.0, cum + horizon,
+            )
+            if (cornerIdx >= 0) {
+                val cornerDist = (routeCum[cornerIdx] - cum).coerceAtLeast(0.0)
+                steerTakeover = SteerLimitAlert.warning(
+                    speedMps = speedMps,
+                    maxCurvature = maxCurv,
+                    cornerDistanceM = cornerDist,
+                    cornerKey = cornerIdx.toString(),
+                    engaged = ka2Fresh && ka2?.enabled == true,
+                )
+            }
+        }
+        val steerAlertKey = steerTakeover?.key.orEmpty()
+        if (steerAlertKey.isNotEmpty() && steerAlertKey != lastSteerAlertKey) {
+            voiceAssistant.speak(steerTakeover!!.phrase)
+        }
+        lastSteerAlertKey = steerAlertKey
+
         if (liveStepIndex != upcomingIdx) {
             liveStepIndex = upcomingIdx
             previewStepIndex = -1
@@ -820,6 +856,9 @@ class NavCoordinator(
                 isDeadReckoning = deadReckoning,
                 ka2FeedbackWarning = feedbackWarning,
                 ka2SlopeLabel = slopeLabel,
+                steerTakeoverText = steerTakeover?.text.orEmpty(),
+                steerTakeoverDetail = steerTakeover?.detail.orEmpty(),
+                steerTakeoverUrgent = steerTakeover?.urgent == true,
             )
         }
         if (!arrivalAnnounced && remainingM <= 60.0) {
