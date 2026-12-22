@@ -49,6 +49,10 @@ data class Ka2DeviceState(
     val dngaSteerDeltaUp: String = "",
     val cemModelStop: Boolean = false,
     val cemLowSpeed: Boolean = false,
+    val updateModeActive: Boolean = false,
+    val canEnterUpdateMode: Boolean = false,
+    val standstill: Boolean = false,
+    val updateModeError: String = "",
     val featuresPackage: String = "",
     val supportTunnelOutput: String = "",
 )
@@ -232,6 +236,10 @@ class Ka2Repository(val ble: Ka2BleManager) {
     fun remoteSupport() = sendSettings(mapOf("msgType" to "remoteSupport"))
 
     fun updateAction(action: String) = sendSettings(mapOf("msgType" to "update", "action" to action))
+    fun enterUpdateMode() = sendSettings(
+        mapOf("msgType" to "enterUpdateMode", "source" to "kommuai-app", "confirm" to true)
+    )
+    fun exitUpdateMode() = sendSettings(mapOf("msgType" to "exitUpdateMode"))
     fun changeTargetBranch(branch: String) = sendSettings(mapOf("msgType" to "changeTargetBranch", "targetBranch" to branch))
     fun setUpdaterRemote(repo: String) = sendSettings(mapOf("msgType" to "setUpdaterRemote", "repo" to repo))
     fun setGithubSsh(username: String, keys: String? = null) = sendSettings(
@@ -577,6 +585,10 @@ class Ka2Repository(val ble: Ka2BleManager) {
                 is String -> v == "1" || v.equals("true", ignoreCase = true)
                 else -> prev.cemLowSpeed
             },
+            updateModeActive = (m["updateModeActive"] as? Boolean) ?: prev.updateModeActive,
+            canEnterUpdateMode = (m["canEnterUpdateMode"] as? Boolean) ?: prev.canEnterUpdateMode,
+            standstill = (m["standstill"] as? Boolean) ?: prev.standstill,
+            updateModeError = (m["updateModeError"] as? String) ?: prev.updateModeError,
             featuresPackage = (m["FeaturesPackage"] as? String) ?: prev.featuresPackage,
             supportTunnelOutput = (m["supportTunnelOutput"] as? String) ?: prev.supportTunnelOutput,
         )

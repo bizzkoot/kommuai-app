@@ -465,10 +465,64 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
                         Spacer(Modifier.height(4.dp))
                         Text("Last Update: ${dev.lastUpdateTime} (Failures: ${dev.updateFailedCount.ifBlank { "0" }})", style = MaterialTheme.typography.bodySmall)
                     }
-                    if (!dev.isOffroad) {
-                        Text("Updates disabled while vehicle is ON-ROAD.", color = Color(0xFFFCA5A5), style = MaterialTheme.typography.bodySmall)
+                    if (dev.updateModeActive) {
+                        Spacer(Modifier.height(6.dp))
+                        Surface(
+                            color = Color(0xFF422006).copy(alpha = 0.7f),
+                            shape = RoundedCornerShape(8.dp),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFFACC15)),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(modifier = Modifier.padding(10.dp)) {
+                                Text(
+                                    text = "Parked Update Mode Active — Keep vehicle parked",
+                                    color = Color(0xFFFACC15),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                                Text(
+                                    text = "Driving assistance is paused so updates have full memory. Auto-exits after 15 min idle or 2 min disconnected.",
+                                    color = Color(0xFFFEF08A),
+                                    style = MaterialTheme.typography.labelSmall,
+                                )
+                            }
+                        }
+                    } else if (!dev.isOffroad) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = if (dev.canEnterUpdateMode) {
+                                "Vehicle is stopped & disengaged — safe to enter Parked Update Mode."
+                            } else {
+                                "Updates disabled while ON-ROAD. Disengage & come to a full stop for 2s to enter Update Mode."
+                            },
+                            color = if (dev.canEnterUpdateMode) Color(0xFFFDE68A) else Color(0xFFFCA5A5),
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                    if (dev.updateModeError.isNotBlank()) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(dev.updateModeError, color = Color(0xFFFCA5A5), style = MaterialTheme.typography.bodySmall)
                     }
                     Spacer(Modifier.height(8.dp))
+                    if (dev.updateModeActive) {
+                        OutlinedButton(
+                            onClick = { repo.exitUpdateMode() },
+                            enabled = isConnected && !isBusy,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) { Text("Exit Update Mode (Return to On-Road)") }
+                        Spacer(Modifier.height(6.dp))
+                    } else if (!dev.isOffroad) {
+                        Button(
+                            onClick = {
+                                confirmAction = "Confirm the vehicle is parked and NOT moving. KA2 will pause driving assistance so you can update safely." to {
+                                    repo.enterUpdateMode()
+                                }
+                            },
+                            enabled = isConnected && dev.canEnterUpdateMode && !isBusy,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) { Text("Enter Update Mode (Parked Only)") }
+                        Spacer(Modifier.height(6.dp))
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick = { repo.updateAction("check") }, enabled = dev.isOffroad && !isBusy) { Text("1. Check") }
                         OutlinedButton(onClick = { repo.updateAction("fetch") }, enabled = dev.isOffroad && !isBusy) { Text("2. Fetch") }
