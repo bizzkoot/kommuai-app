@@ -427,11 +427,14 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
                     val isBusy = updaterStateLower.contains("download") ||
                         updaterStateLower.contains("fetch") ||
                         updaterStateLower.contains("check") ||
+                        updaterStateLower.contains("finaliz") ||
                         updaterStateLower.contains("install")
                     val updateReady = dev.toggles["UpdateAvailable"] == true
                     val fetchReady = dev.toggles["UpdaterFetchAvailable"] == true
 
                     val statusBannerText = when {
+                        updaterStateLower.contains("finaliz") ->
+                            "KA2 is finalizing the update on-device. Keep KA2 powered on..."
                         updaterStateLower.contains("download") || updaterStateLower.contains("fetch") ->
                             "KA2 is downloading the update on-device (over KA2 Wi-Fi). Keep KA2 powered on..."
                         updaterStateLower.contains("check") ->
