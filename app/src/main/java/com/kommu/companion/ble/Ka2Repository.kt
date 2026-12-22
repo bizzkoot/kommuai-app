@@ -47,6 +47,8 @@ data class Ka2DeviceState(
     val drivePathOffset: String = "",
     val cornerLookahead: String = "",
     val dngaSteerDeltaUp: String = "",
+    val cemModelStop: Boolean = false,
+    val cemLowSpeed: Boolean = false,
     val featuresPackage: String = "",
     val supportTunnelOutput: String = "",
 )
@@ -565,6 +567,16 @@ class Ka2Repository(val ble: Ka2BleManager) {
             drivePathOffset = (m["DrivePathOffset"] as? String) ?: prev.drivePathOffset,
             cornerLookahead = (m["CornerLookahead"] as? String) ?: prev.cornerLookahead,
             dngaSteerDeltaUp = (m["DngaSteerDeltaUp"] as? String) ?: prev.dngaSteerDeltaUp,
+            cemModelStop = when (val v = m["CemModelStop"]) {
+                is Boolean -> v
+                is String -> v == "1" || v.equals("true", ignoreCase = true)
+                else -> prev.cemModelStop
+            },
+            cemLowSpeed = when (val v = m["CemLowSpeed"]) {
+                is Boolean -> v
+                is String -> v == "1" || v.equals("true", ignoreCase = true)
+                else -> prev.cemLowSpeed
+            },
             featuresPackage = (m["FeaturesPackage"] as? String) ?: prev.featuresPackage,
             supportTunnelOutput = (m["supportTunnelOutput"] as? String) ?: prev.supportTunnelOutput,
         )

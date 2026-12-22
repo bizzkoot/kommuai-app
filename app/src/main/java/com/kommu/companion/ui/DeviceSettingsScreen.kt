@@ -117,9 +117,9 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
         OptionHelp(
             key = "ConditionalExperimentalMode",
             title = "Conditional Experimental",
-            technical = "Dynamically switches longitudinal planner into vision-based Experimental Mode at low speeds, traffic lights, or curves.",
-            beforeOff = "OFF: Uses standard highway ACC/cruise following logic all the time.",
-            afterOn = "ON: Automatically slows for red lights, stop signs, and sharp corners when appropriate.",
+            technical = "Master switch that dynamically switches longitudinal planner into vision-based Experimental Mode for curves and slow leads, plus any enabled sub-toggles below.",
+            beforeOff = "OFF: Uses standard highway ACC/cruise following logic all the time (sub-toggles below are paused).",
+            afterOn = "ON: Enables curves + slow lead switching, plus Red Lights / Stop Signs and/or Low-Speed Vision if toggled on below.",
         ),
         OptionHelp(
             key = "RecordFront",
@@ -323,6 +323,80 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
                                 }
                             }
                             Switch(checked = checked, enabled = isConnected, onCheckedChange = { repo.setToggle(opt.key, it) })
+                        }
+                        if (opt.key == "ConditionalExperimentalMode") {
+                            val cemSubItems = listOf(
+                                Triple(
+                                    "CemModelStop",
+                                    "Red Lights / Stop Signs",
+                                    OptionHelp(
+                                        key = "CemModelStop",
+                                        title = "Red Lights / Stop Signs",
+                                        technical = "Enables model_stopping_detected inside conditional_experimental_mode.py regardless of LongitudinalPersonality.",
+                                        beforeOff = "OFF: Ignores vision-model stopping predictions (no lead car).",
+                                        afterOn = "ON: Switches into Experimental Mode when the vision model predicts slowing or stopping ahead. Vision-based only — stay ready to brake.",
+                                    ),
+                                ) to (dev.cemModelStop to "CemModelStop"),
+                                Triple(
+                                    "CemLowSpeed",
+                                    "Low-Speed Vision (< 30 km/h)",
+                                    OptionHelp(
+                                        key = "CemLowSpeed",
+                                        title = "Low-Speed Vision (< 30 km/h)",
+                                        technical = "Enables below_low_speed (< 30 km/h) inside conditional_experimental_mode.py regardless of LongitudinalPersonality.",
+                                        beforeOff = "OFF: Stays in standard cruise mode at low speeds unless another condition triggers.",
+                                        afterOn = "ON: Automatically switches into Experimental Mode below 30 km/h (city traffic / junctions).",
+                                    ),
+                                ) to (dev.cemLowSpeed to "CemLowSpeed"),
+                            )
+                            cemSubItems.forEach { (meta, statePair) ->
+                                val (_, label, subHelp) = meta
+                                val (remoteVal, configKey) = statePair
+                                var subChecked by remember(remoteVal) { mutableStateOf(remoteVal) }
+                                val subEnabled = isConnected && checked
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .combinedClickable(
+                                            onClick = {},
+                                            onLongClick = { helpDialog = subHelp },
+                                        )
+                                        .padding(start = 20.dp, top = 2.dp, bottom = 2.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Row(
+                                        modifier = Modifier.weight(1f),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            text = "↳ $label",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = if (subEnabled) Color.White else Color(0xFF6B7280),
+                                            modifier = Modifier.weight(1f, fill = false),
+                                        )
+                                        IconButton(
+                                            onClick = { helpDialog = subHelp },
+                                            modifier = Modifier.size(30.dp),
+                                        ) {
+                                            Icon(
+                                                Icons.Default.Info,
+                                                contentDescription = "Info for $label",
+                                                tint = Color(0xFF9CA3AF),
+                                                modifier = Modifier.size(15.dp),
+                                            )
+                                        }
+                                    }
+                                    Switch(
+                                        checked = subChecked,
+                                        enabled = subEnabled,
+                                        onCheckedChange = { newVal ->
+                                            subChecked = newVal
+                                            repo.saveConfig(mapOf(configKey to if (newVal) "1" else "0"))
+                                        },
+                                    )
+                                }
+                            }
                         }
                         HorizontalDivider(color = Color(0xFF262C3A))
                     }
