@@ -653,32 +653,47 @@ private fun FilteredRoadCanvas(
             )
         }
 
+        // Same physical car width (1.75 m) as the lane/path projection keeps the ego and
+        // lead cars at the real scale relative to lane width; lead size scales with distance.
+        val carWidthM = 1.75f
+        fun carScaleAt(xM: Float): Float {
+            val pxPerM = (w * 0.62f) / (xM + 0.6f)
+            return (carWidthM * pxPerM) / 74f
+        }
+
+        val egoScale = carScaleAt(xNear.toFloat())
+
         // Lead vehicles (draw secondary first, then primary)
         drive.leadTwo?.let { lead ->
-            project(lead.dRel.coerceAtLeast(xNear), -lead.yRel)?.let { pt ->
+            val leadX = lead.dRel.toFloat().coerceAtLeast(xNear.toFloat())
+            project(leadX.toDouble(), -lead.yRel)?.let { pt ->
                 drawSimple2dCar(
                     centerBottom = pt,
-                    scale = (14f / (lead.dRel.toFloat() + 9f)).coerceIn(0.28f, 0.95f),
+                    scale = carScaleAt(leadX).coerceIn(0.08f, egoScale),
                     bodyColor = Color(0xFFD97706),
                     accentColor = Color(0xFFFCD34D),
                 )
             }
         }
         drive.leadOne?.let { lead ->
-            project(lead.dRel.coerceAtLeast(xNear), -lead.yRel)?.let { pt ->
+            val leadX = lead.dRel.toFloat().coerceAtLeast(xNear.toFloat())
+            project(leadX.toDouble(), -lead.yRel)?.let { pt ->
                 drawSimple2dCar(
                     centerBottom = pt,
-                    scale = (15f / (lead.dRel.toFloat() + 9f)).coerceIn(0.30f, 1.05f),
+                    scale = carScaleAt(leadX).coerceIn(0.08f, egoScale),
                     bodyColor = Color(0xFFE5E7EB),
                     accentColor = if (drive.enabled) Color(0xFF4ADE80) else Color(0xFF60A5FA),
                 )
             }
         }
 
-        // Simple, well-proportioned 2D Ego Car anchored at bottom center
-        val egoScale = (w / 420f).coerceIn(0.75f, 1.25f)
+        // Ego car matches projected lane width at bottom; lower body is cropped below the
+        // canvas edge. Visible height is ~45% lower than before (~34% -> ~19% of canvas height).
+        val egoCarH = 104f * egoScale
+        val maxVisibleEgoH = h * 0.34f * 0.55f
+        val egoBottomY = h + (egoCarH - maxVisibleEgoH).coerceAtLeast(0f)
         drawSimple2dCar(
-            centerBottom = Offset(w / 2f, h - 14f),
+            centerBottom = Offset(w / 2f, egoBottomY),
             scale = egoScale,
             bodyColor = Color(0xFFE5E7EB),
             accentColor = if (drive.enabled) Color(0xFF22C55E) else Color(0xFF3B82F6),
