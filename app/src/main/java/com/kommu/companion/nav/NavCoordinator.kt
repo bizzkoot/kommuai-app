@@ -118,6 +118,7 @@ class NavCoordinator(
         scope.launch {
             ka2Repo.deviceState
                 .mapNotNull { it.navRouteRequest }
+                .distinctUntilChanged()
                 .collect { req ->
                     handleKa2RouteRequest(req)
                 }
@@ -447,7 +448,6 @@ class NavCoordinator(
             )
         }
         stopSimulation()
-        lastHandledRequestId = ""
         routeCum = DoubleArray(0)
         routeCurv = DoubleArray(0)
         lastSteerAlertKey = ""

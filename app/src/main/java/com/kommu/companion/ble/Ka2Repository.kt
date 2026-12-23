@@ -392,9 +392,12 @@ class Ka2Repository(val ble: Ka2BleManager) {
         )
     )
 
-    fun navClearStops() = sendSettings(
-        mapOf("msgType" to "navClearStops", "operationId" to "op-${UUID.randomUUID()}")
-    )
+    fun navClearStops() {
+        _deviceState.update { it.copy(navRouteRequest = null) }
+        sendSettings(
+            mapOf("msgType" to "navClearStops", "operationId" to "op-${UUID.randomUUID()}")
+        )
+    }
 
     fun sendNavRoadMatch(
         latitude: Double,
@@ -562,7 +565,11 @@ class Ka2Repository(val ble: Ka2BleManager) {
             // appbridged only publishes this while an installed route is active: it is the routeId we sent
             navInstalledRouteId = (m["navRouteCandidateContext"] as? Map<*, *>)?.get("activeRouteId") as? String
                 ?: prev.navInstalledRouteId,
-            navRouteRequest = (m["navRouteRequest"] as? Map<String, Any?>) ?: prev.navRouteRequest,
+            navRouteRequest = if (m.containsKey("navRouteRequest")) {
+                m["navRouteRequest"] as? Map<String, Any?>
+            } else {
+                prev.navRouteRequest
+            },
             wifiList = (m["wifiList"] as? List<Map<String, Any?>>) ?: prev.wifiList,
             updaterTargetBranch = (m["UpdaterTargetBranch"] as? String) ?: prev.updaterTargetBranch,
             updaterOriginRepo = (m["UpdaterOriginRepo"] as? String) ?: prev.updaterOriginRepo,
