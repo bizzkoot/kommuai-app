@@ -55,6 +55,12 @@ data class Ka2DeviceState(
     val updateModeError: String = "",
     val featuresPackage: String = "",
     val supportTunnelOutput: String = "",
+    val supportsCemModelStop: Boolean = false,
+    val supportsCemLowSpeed: Boolean = false,
+    val supportsCornerLookahead: Boolean = false,
+    val supportsDngaSteerDeltaUp: Boolean = false,
+    val supportsUpdaterRemote: Boolean = false,
+    val supportsParkedUpdateMode: Boolean = false,
 )
 
 data class Ka2NavLane(
@@ -313,7 +319,7 @@ class Ka2Repository(val ble: Ka2BleManager) {
                 if (it.isLoadingLog) {
                     it.copy(
                         isLoadingLog = false,
-                        lastError = "KA2 did not reply to driveLogReq. Deploy updated appbridged (drive_log_summary.py, video_constants.py, video_protocol.py) to KA2.",
+                        lastError = "Drive log sync requires custom forked firmware (not available on upstream KommuAssist).",
                     )
                 } else {
                     it
@@ -598,6 +604,12 @@ class Ka2Repository(val ble: Ka2BleManager) {
             updateModeError = (m["updateModeError"] as? String) ?: prev.updateModeError,
             featuresPackage = (m["FeaturesPackage"] as? String) ?: prev.featuresPackage,
             supportTunnelOutput = (m["supportTunnelOutput"] as? String) ?: prev.supportTunnelOutput,
+            supportsCemModelStop = prev.supportsCemModelStop || m.containsKey("CemModelStop"),
+            supportsCemLowSpeed = prev.supportsCemLowSpeed || m.containsKey("CemLowSpeed"),
+            supportsCornerLookahead = prev.supportsCornerLookahead || m.containsKey("CornerLookahead"),
+            supportsDngaSteerDeltaUp = prev.supportsDngaSteerDeltaUp || m.containsKey("DngaSteerDeltaUp"),
+            supportsUpdaterRemote = prev.supportsUpdaterRemote || m.containsKey("UpdaterOriginRepo"),
+            supportsParkedUpdateMode = prev.supportsParkedUpdateMode || m.containsKey("updateModeActive") || m.containsKey("canEnterUpdateMode"),
         )
     }
 

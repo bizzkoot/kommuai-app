@@ -353,7 +353,8 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
                                 val (_, label, subHelp) = meta
                                 val (remoteVal, configKey) = statePair
                                 var subChecked by remember(remoteVal) { mutableStateOf(remoteVal) }
-                                val subEnabled = isConnected && checked
+                                val supported = if (configKey == "CemModelStop") dev.supportsCemModelStop else dev.supportsCemLowSpeed
+                                val subEnabled = isConnected && checked && supported
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -369,12 +370,20 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
                                         modifier = Modifier.weight(1f),
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
-                                        Text(
-                                            text = "↳ $label",
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = if (subEnabled) Color.White else Color(0xFF6B7280),
-                                            modifier = Modifier.weight(1f, fill = false),
-                                        )
+                                        Column(modifier = Modifier.weight(1f, fill = false)) {
+                                            Text(
+                                                text = "↳ $label",
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = if (subEnabled) Color.White else Color(0xFF6B7280),
+                                            )
+                                            if (isConnected && !supported) {
+                                                Text(
+                                                    text = "Custom fork only (DNGA / Perodua Alza)",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = Color(0xFF9CA3AF),
+                                                )
+                                            }
+                                        }
                                         IconButton(
                                             onClick = { helpDialog = subHelp },
                                             modifier = Modifier.size(30.dp),
@@ -785,13 +794,14 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
                     ) {
                         listOf("0.0" to "0.00s Stock", "0.10" to "+0.10s", "0.20" to "+0.20s").forEach { (valStr, label) ->
                             val selected = (lookaheadVal.toDoubleOrNull() ?: 0.0) == (valStr.toDoubleOrNull() ?: 0.0)
+                            val lookaheadEnabled = isConnected && dev.supportsCornerLookahead
                             if (selected) {
                                 Button(
                                     onClick = {
                                         repo.saveConfig(mapOf("CornerLookahead" to valStr))
                                         if (!selected) pendingRebootLabel = "Corner Lookahead ($label)"
                                     },
-                                    enabled = isConnected,
+                                    enabled = lookaheadEnabled,
                                     modifier = Modifier.weight(1f),
                                 ) { Text(label, maxLines = 1, style = MaterialTheme.typography.labelSmall) }
                             } else {
@@ -801,11 +811,19 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
                                         lookaheadVal = valStr
                                         pendingRebootLabel = "Corner Lookahead ($label)"
                                     },
-                                    enabled = isConnected,
+                                    enabled = lookaheadEnabled,
                                     modifier = Modifier.weight(1f),
                                 ) { Text(label, maxLines = 1, style = MaterialTheme.typography.labelSmall) }
                             }
                         }
+                    }
+                    if (isConnected && !dev.supportsCornerLookahead) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = "Custom fork only (DNGA / Perodua Alza). Not available on upstream KommuAssist.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color(0xFF9CA3AF),
+                        )
                     }
                     Spacer(Modifier.height(12.dp))
                     Surface(
@@ -835,10 +853,11 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
                             ) {
                                 listOf("3" to "3 Stock", "4" to "4 Resp.", "5" to "5 Tight").forEach { (valStr, label) ->
                                     val selected = (deltaUpVal.toDoubleOrNull()?.toInt() ?: 3) == valStr.toInt()
+                                    val deltaEnabled = isConnected && dev.supportsDngaSteerDeltaUp
                                     if (selected) {
                                         Button(
                                             onClick = { repo.saveConfig(mapOf("DngaSteerDeltaUp" to valStr)) },
-                                            enabled = isConnected,
+                                            enabled = deltaEnabled,
                                             colors = ButtonDefaults.buttonColors(
                                                 containerColor = Color(0xFFFACC15),
                                                 contentColor = Color(0xFF1F2937),
@@ -851,13 +870,21 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
                                                 repo.saveConfig(mapOf("DngaSteerDeltaUp" to valStr))
                                                 pendingRebootLabel = "DNGA Steering Ramp Rate ($label)"
                                             },
-                                            enabled = isConnected,
+                                            enabled = deltaEnabled,
                                             border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFFACC15)),
                                             colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFFEF08A)),
                                             modifier = Modifier.weight(1f),
                                         ) { Text(label, maxLines = 1, style = MaterialTheme.typography.labelSmall) }
                                     }
                                 }
+                            }
+                            if (isConnected && !dev.supportsDngaSteerDeltaUp) {
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    text = "Custom fork only (DNGA / Perodua Alza). Not available on upstream KommuAssist.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color(0xFFFEF08A).copy(alpha = 0.8f),
+                                )
                             }
                         }
                     }
