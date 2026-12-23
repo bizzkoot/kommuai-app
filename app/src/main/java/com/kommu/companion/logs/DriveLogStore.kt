@@ -54,6 +54,10 @@ class DriveLogStore(
     private val _logs = MutableStateFlow<List<DriveLogEntry>>(loadFromDisk())
     val logs: StateFlow<List<DriveLogEntry>> = _logs.asStateFlow()
 
+    fun reloadFromDisk() {
+        _logs.value = loadFromDisk()
+    }
+
     private val _activeTrip = MutableStateFlow<DriveLogEntry?>(null)
     val activeTrip: StateFlow<DriveLogEntry?> = _activeTrip.asStateFlow()
 
