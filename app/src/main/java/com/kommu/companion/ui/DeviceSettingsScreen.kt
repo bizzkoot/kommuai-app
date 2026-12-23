@@ -1074,6 +1074,14 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
                 }
             }
         }
+
+        item {
+            BackupRestoreSection()
+        }
+
+        item {
+            AboutSection()
+        }
     }
 
     wifiDialogSsid?.let { ssid ->
@@ -1221,7 +1229,7 @@ private fun HelpIconButton(help: OptionHelp, onShow: (OptionHelp) -> Unit) {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ExpandableSection(
+internal fun ExpandableSection(
     title: String,
     subtitle: String = "",
     expanded: Boolean,
