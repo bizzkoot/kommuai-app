@@ -1,8 +1,54 @@
 <div align="center">
   <img src="app/src/main/res/mipmap-xxxhdpi/ic_launcher_round.png" alt="Kommu Companion Icon" width="112" height="112" />
   <h1>Kommu Companion (<code>kommuai-app</code>)</h1>
-  <p>Custom native Android companion app (<strong>Kotlin + Jetpack Compose + Material 3</strong>) for <strong>KommuAssist 2 (KA2)</strong> running <code>bukapilot</code>.</p>
+  <p>Independent open-source Android companion app (<strong>Kotlin + Jetpack Compose + Material 3</strong>) for <strong>KommuAssist 2 (KA2)</strong> running <code>bukapilot</code>.</p>
 </div>
+
+> **Credits & Acknowledgements:** Huge thanks to the **Kommu** team for their hard work building the KommuAssist 2 hardware, `bukapilot` firmware, and the official KommuAI companion app on the Google Play Store. This project is an independent, community-built alternative — not an official Kommu product.
+
+---
+
+## App Preview
+
+<div align="center">
+  <table>
+    <tr>
+      <th align="center">Navigation (MapLibre)</th>
+      <th align="center">Drive HUD (Live)</th>
+      <th align="center">Logs &amp; Dashcam</th>
+      <th align="center">Device Settings</th>
+      <th align="center">OTA Update &amp; Reconnect</th>
+    </tr>
+    <tr>
+      <td align="center"><img src="docs/assets/navigation.gif" alt="Navigation MapLibre" width="160" /></td>
+      <td align="center"><img src="docs/assets/drive-hud.gif" alt="Drive HUD" width="160" /></td>
+      <td align="center"><img src="docs/assets/logs-dashcam.gif" alt="Logs and Dashcam" width="160" /></td>
+      <td align="center"><img src="docs/assets/device-settings.gif" alt="Device Settings" width="160" /></td>
+      <td align="center"><img src="docs/assets/ota-update.gif" alt="OTA Update and Reconnect" width="160" /></td>
+    </tr>
+  </table>
+  <sub><em>Note: Dongle IDs, GPS coordinates, map labels, and navigation street names are blurred for privacy.</em></sub>
+</div>
+
+---
+
+## Official Play Store App vs. Kommu Companion
+
+| Area | Official KommuAI App (Play Store) | Kommu Companion (`kommuai-app`) |
+| --- | --- | --- |
+| **Account / Cloud** | Uses Kommu account & cloud backend (`kapi`) for device sync and drive logs. | **Local-first & offline-friendly** — talks directly to KA2 over BLE & local Wi-Fi hotspot (no cloud login required). |
+| **Drive Logs** | Fetches uploaded `qlog`/`rlog` summaries from Kommu’s cloud servers. | Records trips locally using phone GPS + live KA2 BLE telemetry; optionally syncs KA2 `qlog` summaries directly over BLE on custom forks. |
+| **Navigation** | Official built-in navigation service. | **Free Malaysia GPS navigation** powered by OpenStreetMap (MapLibre + OpenFreeMap + Photon/Nominatim + OSRM) with EN/BM voice guidance. |
+| **Drive HUD** | Official companion view. | 60fps interpolated `modelV2` road canvas with live lanes, path, lead cars, and translucent nav cues. |
+| **Custom Firmware Extras** | Targets official upstream firmware only. | Auto-detects optional custom-fork settings and greys out unsupported ones with hints. |
+
+---
+
+## Firmware Compatibility (Upstream & Custom Forks)
+
+* **Upstream firmware:** [`kommuai/bukapilot`](https://github.com/kommuai/bukapilot) — Core features (BLE connection & auto-reconnect, live Drive HUD, standard toggles & settings, free Malaysia OSM navigation, local phone-GPS trip logging, and SD card dashcam streaming) work out of the box with no firmware changes.
+* **Custom forked firmware (DNGA / Perodua Alza):** [`bizzkoot/bukapilot`](https://github.com/bizzkoot/bukapilot) — Extra controls (`CemModelStop`, `CemLowSpeed`, `CornerLookahead`, `DngaSteerDeltaUp`, and local BLE `driveLogReq` summary sync) are gated automatically by checking which keys your KA2 sends over `CHANNEL_SETTINGS`. When connected to upstream firmware, they are **greyed out with a *"Custom fork only (DNGA / Perodua Alza)"* hint** instead of failing or breaking.
+* **Built to be forked:** If you maintain your own `bukapilot` fork, you can use this app as-is or fork this repository and add your own capability flags in `Ka2Repository.kt` (`Ka2DeviceState`) and `DeviceSettingsScreen.kt`.
 
 ---
 
@@ -38,10 +84,10 @@
 * **Toolchain:** OpenJDK 21, Gradle 9.9.4, Android SDK `android-35`
 
 ```bash
-# Build Debug APK
-gradle -p /Users/muhammadfaiz/CustomAPP/kommuai-app assembleDebug
+# Build Debug APK (run from the repo root)
+gradle assembleDebug
 
 # Install & Launch via ADB
-adb install -r /Users/muhammadfaiz/CustomAPP/kommuai-app/app/build/outputs/apk/debug/app-debug.apk
+adb install -r app/build/outputs/apk/debug/app-debug.apk
 adb shell am start -n com.kommu.companion/.MainActivity
 ```
