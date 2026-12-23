@@ -434,12 +434,13 @@ private fun Ka2DrivesAndDashcamDialog(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 // Header
+                val hotspotSsid by Ka2HotspotConnector.connectedSsid.collectAsState()
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Column {
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = "KA2 SD Card Drives",
                             style = MaterialTheme.typography.titleLarge,
@@ -451,6 +452,20 @@ private fun Ka2DrivesAndDashcamDialog(
                             style = MaterialTheme.typography.bodySmall,
                             color = Color(0xFF9CA3AF),
                         )
+                        hotspotSsid?.let { ssid ->
+                            Spacer(Modifier.height(4.dp))
+                            Surface(
+                                color = Color(0xFF14532D).copy(alpha = 0.7f),
+                                shape = RoundedCornerShape(999.dp),
+                            ) {
+                                Text(
+                                    text = "KA2 Wi-Fi Connected ($ssid)",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color(0xFF86EFAC),
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                )
+                            }
+                        }
                     }
                     Row {
                         IconButton(onClick = { repo.requestVideoList() }, enabled = bleConnected) {
