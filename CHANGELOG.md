@@ -1,0 +1,28 @@
+# Changelog
+
+All notable changes to **Kommu Companion (`kommuai-app`)** are documented in this file.
+
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Each version section is written to double directly as the GitHub Release notes.
+
+## [Unreleased]
+
+## [0.1.0] - 2026-12-23
+
+First public release of **Kommu Companion**, an independent open-source native Android companion app (Kotlin + Jetpack Compose + Material 3) for **KommuAssist 2 (KA2)** running `bukapilot`.
+
+> Credits to the **Kommu** team for their hard work on the KA2 hardware, `bukapilot` firmware, and official Play Store companion app.
+
+### Added
+- **BLE Bridge (`ble/`):** Nordic UART Service transport with MTU 512, 240-byte chunking, MessagePack codec, auto-reconnect to the last paired KA2, and support for `CHANNEL_VISUALISATION`, `CHANNEL_SETTINGS`, and `CHANNEL_VIDEO`.
+- **Free Malaysia GPS Navigation:** MapLibre + OpenFreeMap (`liberty` Light / `dark` Dark / Esri Satellite), Photon/Nominatim Malaysia search with `Lot PT` address normalization, OSRM multi-route chooser with offline toll summary, junction lane guidance, `navRoadMatch` phone GPS streaming, EN/BM TTS voice guidance, saved Home/Work/Favourite places, multi-stop support, and recent searches.
+- **60fps Drive HUD:** Frame-interpolated `modelV2` perspective road canvas with Catmull-Rom smoothing, 2D ego/lead vehicle silhouettes, engagement border, cruise/speed/DM indicators, translucent nav overlay, and sharp-corner steering takeover alerts.
+- **Local Drive Logs & Dashcam Streaming:** Automatic local trip recording (phone GPS + live KA2 engagement traces with assisted %), KA2 SD card browser with thumbnails, direct Wi-Fi hotspot MP4 streaming/saving, and optional BLE `qlog` summary sync (`driveLogReq`/`driveLogResp`) on custom forks.
+- **Device Settings:** Grouped KA2 driving & navigation toggles with `ⓘ`/long-press tooltips, visual `0.05 m` Drive Path Offset control, GitHub branch updater with Anti-Brick Safety Gate, Wi-Fi/Hotspot/SSH settings, Parked Update Mode, and Reboot/LED guide.
+- **Backup & Restore:** Expandable **Backup & Restore** section in Device Settings that exports and imports all local app data (`kommu_ble_prefs`, `kommu_nav`, `kommu_saved_places`, and `drive_logs.json`) as a portable JSON file compatible between debug and release builds (zero storage permissions required).
+- **About & Update Checker:** Expandable **About** section in Device Settings showing the app version, overview and Kommu team credits, current-version changelog highlights, links to the app repo and upstream/forked firmware repos, and an in-app **Check for Update** button powered by GitHub Releases.
+- **Upstream & Custom-Fork Compatibility:** Automatic capability detection in `CHANNEL_SETTINGS` that keeps core features working on upstream `bukapilot` while greying out custom-fork-only controls (`CemModelStop`, `CemLowSpeed`, `CornerLookahead`, `DngaSteerDeltaUp`) with clear hints.
+- **Release Signing Support:** Conditional `keystore.properties` signing configuration in `app/build.gradle.kts` (gitignored so contributors can build cleanly without private keys).
+
+### Notes
+- Signed with the project's release keystore (`versionCode = 1`, `versionName = "0.1.0"`).
+- Core features work on original/upstream `bukapilot` firmware; DNGA / Perodua Alza fork controls unlock automatically when supported by the connected KA2.

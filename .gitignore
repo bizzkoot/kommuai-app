@@ -13,3 +13,8 @@ local.properties
 # OS & Temp recordings
 .DS_Store
 Temp/
+
+# Signing keys & secrets
+keystore.properties
+*.jks
+*.keystore
