@@ -281,3 +281,9 @@
 - **Ego car (`DriveHudScreen.kt`):** scale now derived from the same perspective projection as the lane/path (`1.75 m` car width at `xNear`), so it sits at real width relative to the green path/lane gap instead of the old tiny `w/420` clamp. Lower body is cropped below the canvas by anchoring `centerBottom` below `h` so visible height was capped at ~34% of canvas height; follow-up crops visible height another 45% to ~19% of canvas height.
 - **Lead cars (`DriveHudScreen.kt`):** removed static `14/(dRel+9)` / `15/(dRel+9)` scale; lead width now uses the same `1.75 m` physical width at its projected `dRel`, clamped `0.08 .. egoScale`, so cars ahead shrink/grow consistently with lane width at their distance.
 - **Verified:** `gradle assembleDebug --offline` BUILD SUCCESSFUL; APK installed on phone `0005014AQ003488`; not visually road-tested yet.
+
+### Session 24 — 2026-12-24 — Drive Panel Lane Hug Quick Controls + openpilot 1.0 DrivePathOffset
+- **Firmware (`op10_pre_release_2`):** restored `DrivePathOffset` in openpilot 1.0 modeld using the existing `get_warp_matrix(..., x_offset_pix=...)` path, including the KA2 `-30 px` camera crop baseline; modeld now re-reads `DrivePathOffset` at ~1 Hz so changes apply live while driving without a restart, and `apply_parallel_output_shift` shifts published plan/lane lines.
+- **App:** added **Lane Hug ◀ Left / Center / Right ▶** quick buttons in the Drive panel (`DriveHudScreen`, ±0.05 m steps) backed by `DrivePathOffset`; added `supportsDrivePathOffset` capability detection.
+- **Compatibility cleanup:** hide the legacy `ConditionalExperimentalMode` quick chip/settings row when the connected firmware no longer advertises it (openpilot 1.0 Autospeed), and clear stale toggle state on reconnect.
+- **Build/test:** `gradle -p /Users/muhammadfaiz/CustomAPP/kommuai-app testDebugUnitTest assembleDebug --offline` → `BUILD SUCCESSFUL`.

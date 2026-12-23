@@ -6,6 +6,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Added
+- **Drive HUD Lane Hug controls:** quick **◀ Left / Center / Right ▶** `DrivePathOffset` buttons directly in the Drive panel (±0.05 m steps, live-applied by KA2 modeld 1.0).
+
+### Changed
+- Hide legacy **Conditional Experimental Mode** controls when the connected firmware does not expose them (e.g. openpilot 1.0 branches with Autospeed).
+
 ## [0.1.0] - 2026-12-23
 
 First public release of **Kommu Companion**, an independent open-source native Android companion app (Kotlin + Jetpack Compose + Material 3) for **KommuAssist 2 (KA2)** running `bukapilot`.

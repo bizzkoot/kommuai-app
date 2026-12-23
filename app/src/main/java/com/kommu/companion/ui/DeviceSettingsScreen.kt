@@ -161,9 +161,9 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
     val drivePathOffsetHelp = OptionHelp(
         key = "DrivePathOffset",
         title = "Drive Path Offset",
-        technical = "Lateral warp offset in modeld.py (-0.25 m to +0.25 m in 0.05 m steps, default 0.0). Shifts the vision lane-centering target.",
+        technical = "Lateral warp offset in modeld (-0.25 m left to +0.25 m right in 0.05 m steps, default 0.0). Shifts the vision lane-centering target; openpilot 1.0 branches apply changes live (~1 Hz), and the Drive panel has quick Left/Center/Right hug buttons.",
         beforeOff = "0.0 (Default): KA2 aims for the exact center of the lane.",
-        afterOn = "Non-zero (-0.25 to +0.25): Shifts lane position slightly left/right to compensate for off-center mounting or hugging.",
+        afterOn = "Negative = hug left, Positive = hug right (-0.25 to +0.25) to compensate for off-center mounting or road conditions.",
     )
     val gsmApnHelp = OptionHelp(
         key = "GsmApn",
@@ -292,7 +292,9 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
                     enabled = isConnected,
                     onToggle = { expandedSection = if (expandedSection == "toggles") "" else "toggles" },
                 ) {
-                    toggleOptions.forEach { opt ->
+                    toggleOptions
+                        .filterNot { it.key == "ConditionalExperimentalMode" && !dev.toggles.containsKey("ConditionalExperimentalMode") }
+                        .forEach { opt ->
                         val checked = dev.toggles[opt.key] ?: false
                         Row(
                             modifier = Modifier

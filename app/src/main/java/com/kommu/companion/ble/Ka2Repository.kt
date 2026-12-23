@@ -57,6 +57,7 @@ data class Ka2DeviceState(
     val supportTunnelOutput: String = "",
     val supportsCemModelStop: Boolean = false,
     val supportsCemLowSpeed: Boolean = false,
+    val supportsDrivePathOffset: Boolean = false,
     val supportsCornerLookahead: Boolean = false,
     val supportsDngaSteerDeltaUp: Boolean = false,
     val supportsUpdaterRemote: Boolean = false,
@@ -528,6 +529,7 @@ class Ka2Repository(val ble: Ka2BleManager) {
         for (k in toggleKeys) {
             (m[k] as? Boolean)?.let { newToggles[k] = it }
         }
+        if ("ConditionalExperimentalMode" !in m) newToggles.remove("ConditionalExperimentalMode")
         val stopList = m["navStopList"] as? List<*>
         val stops = stopList?.mapNotNull { raw ->
             val s = raw as? Map<*, *> ?: return@mapNotNull null
@@ -606,6 +608,7 @@ class Ka2Repository(val ble: Ka2BleManager) {
             supportTunnelOutput = (m["supportTunnelOutput"] as? String) ?: prev.supportTunnelOutput,
             supportsCemModelStop = prev.supportsCemModelStop || m.containsKey("CemModelStop"),
             supportsCemLowSpeed = prev.supportsCemLowSpeed || m.containsKey("CemLowSpeed"),
+            supportsDrivePathOffset = prev.supportsDrivePathOffset || m.containsKey("DrivePathOffset"),
             supportsCornerLookahead = prev.supportsCornerLookahead || m.containsKey("CornerLookahead"),
             supportsDngaSteerDeltaUp = prev.supportsDngaSteerDeltaUp || m.containsKey("DngaSteerDeltaUp"),
             supportsUpdaterRemote = prev.supportsUpdaterRemote || m.containsKey("UpdaterOriginRepo"),

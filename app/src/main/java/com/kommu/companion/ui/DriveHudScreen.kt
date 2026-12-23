@@ -375,6 +375,53 @@ fun DriveHudScreen(
             }
         }
 
+        // Quick Lane Hug controls (DrivePathOffset: -0.25..+0.25 m in 0.05 m steps)
+        val pathOffset = dev.drivePathOffset.toDoubleOrNull() ?: 0.0
+        val hugEnabled = bleStatus == BleConnectionStatus.CONNECTED && dev.supportsDrivePathOffset
+        val hugLabel = when {
+            pathOffset > 0.0 -> "Right +%.2f m".format(pathOffset)
+            pathOffset < 0.0 -> "Left %.2f m".format(-pathOffset)
+            else -> "Center"
+        }
+        val setPathOffset: (Double) -> Unit = { next ->
+            val clamped = kotlin.math.round(next.coerceIn(-0.25, 0.25) * 100.0) / 100.0
+            repo.saveConfig(mapOf("DrivePathOffset" to if (clamped == 0.0) "0.0" else "%.2f".format(clamped)))
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Lane Hug",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = Color(0xFFF3F4F6),
+                )
+                Text(
+                    text = hugLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (pathOffset == 0.0) Color(0xFF9CA3AF) else Color(0xFF4ADE80),
+                )
+            }
+            OutlinedButton(
+                onClick = { setPathOffset(pathOffset - 0.05) },
+                enabled = hugEnabled && pathOffset > -0.249,
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+            ) { Text("◀ Left", style = MaterialTheme.typography.labelSmall, maxLines = 1) }
+            OutlinedButton(
+                onClick = { setPathOffset(0.0) },
+                enabled = hugEnabled && pathOffset != 0.0,
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+            ) { Text("Center", style = MaterialTheme.typography.labelSmall, maxLines = 1) }
+            OutlinedButton(
+                onClick = { setPathOffset(pathOffset + 0.05) },
+                enabled = hugEnabled && pathOffset < 0.249,
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+            ) { Text("Right ▶", style = MaterialTheme.typography.labelSmall, maxLines = 1) }
+        }
+
         // Quick In-Car Action Chips
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -382,6 +429,7 @@ fun DriveHudScreen(
         ) {
             val isConnected = bleStatus == BleConnectionStatus.CONNECTED
             val quiet = dev.toggles["QuietMode"] == true
+            val hasCondExp = dev.toggles.containsKey("ConditionalExperimentalMode")
             val condExp = dev.toggles["ConditionalExperimentalMode"] == true
             FilterChip(
                 selected = quiet,
@@ -390,13 +438,15 @@ fun DriveHudScreen(
                 label = { Text("Quiet Mode") },
                 modifier = Modifier.weight(1f),
             )
-            FilterChip(
-                selected = condExp,
-                onClick = { repo.setToggle("ConditionalExperimentalMode", !condExp) },
-                enabled = isConnected,
-                label = { Text("Cond. Exp") },
-                modifier = Modifier.weight(1f),
-            )
+            if (hasCondExp) {
+                FilterChip(
+                    selected = condExp,
+                    onClick = { repo.setToggle("ConditionalExperimentalMode", !condExp) },
+                    enabled = isConnected,
+                    label = { Text("Cond. Exp") },
+                    modifier = Modifier.weight(1f),
+                )
+            }
             AssistChip(
                 onClick = { navCoordinator.toggleMute() },
                 leadingIcon = { Icon(Icons.Default.DirectionsCar, contentDescription = null, modifier = Modifier.size(16.dp)) },
