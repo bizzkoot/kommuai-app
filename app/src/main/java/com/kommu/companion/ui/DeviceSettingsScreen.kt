@@ -1105,13 +1105,25 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
                             color = Color(0xFF9CA3AF),
                         )
                     }
-                    Spacer(Modifier.height(12.dp))
-                    Surface(
-                        color = Color(0xFF422006).copy(alpha = 0.55f),
-                        shape = RoundedCornerShape(10.dp),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFFACC15)),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
+                    val carUpper = dev.carName.uppercase()
+                    val isProtonCar = carUpper.contains("PROTON")
+                    val isDngaOrPeroduaCar = carUpper.isBlank() ||
+                        carUpper.contains("PERODUA") ||
+                        carUpper.contains("DNGA") ||
+                        carUpper.contains("ALZA") ||
+                        carUpper.contains("ATIVA") ||
+                        carUpper.contains("AXIA") ||
+                        carUpper.contains("MYVI") ||
+                        carUpper.contains("BEZZA") ||
+                        carUpper.contains("ARUZ")
+                    if (isDngaOrPeroduaCar) {
+                        Spacer(Modifier.height(12.dp))
+                        Surface(
+                            color = Color(0xFF422006).copy(alpha = 0.55f),
+                            shape = RoundedCornerShape(10.dp),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFFACC15)),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
                         Column(modifier = Modifier.padding(10.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(
@@ -1178,6 +1190,7 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
                             }
                         }
                     }
+                    }
                     Spacer(Modifier.height(10.dp))
                     // Phase 1: FeaturesPackage chips (delimiter = ", ")
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1191,35 +1204,59 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
                         HelpIconButton(OptionHelp(
                             key = "FeaturesPackage",
                             title = "Features Package",
-                            technical = "Writes FeaturesPackage (comma-separated) on KA2. Options: lks-tactile (tactile lane-keep steering feel), ignore-dm (bypass driver monitoring requirement), stock-acc (use vehicle stock ACC instead of openpilot longitudinal).",
-                            beforeOff = "None selected: default openpilot behavior with normal DM and openpilot ACC.",
-                            afterOn = "Selected chips are active immediately; combinations are combined by the firmware feature parser.",
+                            technical = buildString {
+                                append("Optional feature flags saved on KA2 (you can enable more than one):\n")
+                                append("• ignore-dm: Turns off the Driver Monitoring camera requirement to stay engaged.")
+                                if (isProtonCar) {
+                                    append("\n• lks-tactile (Proton only): Forces tactile steering-wheel warning for Lane Keeping and turns off the audio chime.")
+                                    append("\n• stock-acc (Proton only): Uses your car's built-in cruise control for gas/brake instead of openpilot (steering only).")
+                                }
+                            },
+                            beforeOff = "None selected: standard openpilot driving with Driver Monitoring active.",
+                            afterOn = "Highlighted buttons are active. Tap a button again to turn it off.",
                         )) { helpDialog = it }
                     }
-                    val allowedFeatures = listOf("lks-tactile", "ignore-dm", "stock-acc")
+                    val allowedFeatures = buildList {
+                        if (isProtonCar) add("lks-tactile")
+                        add("ignore-dm")
+                        if (isProtonCar) add("stock-acc")
+                    }
                     val activeFeatures = remember(dev.featuresPackage) {
                         dev.featuresPackage.split(",")
                             .map { it.trim().lowercase() }
                             .filter { it in allowedFeatures }
                             .toSet()
                     }
+                    Spacer(Modifier.height(4.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         allowedFeatures.forEach { feat ->
                             val selected = feat in activeFeatures
-                            FilterChip(
-                                selected = selected,
-                                enabled = isConnected,
-                                onClick = {
-                                    val next = activeFeatures.toMutableSet()
-                                    if (selected) next.remove(feat) else next.add(feat)
-                                    val joined = allowedFeatures.filter { it in next }.joinToString(", ")
-                                    repo.saveConfig(mapOf("FeaturesPackage" to joined))
-                                },
-                                label = { Text(feat, style = MaterialTheme.typography.labelSmall, maxLines = 1) },
-                            )
+                            val onToggle = {
+                                val next = activeFeatures.toMutableSet()
+                                if (selected) next.remove(feat) else next.add(feat)
+                                val joined = allowedFeatures.filter { it in next }.joinToString(", ")
+                                repo.saveConfig(mapOf("FeaturesPackage" to joined))
+                            }
+                            if (selected) {
+                                Button(
+                                    onClick = onToggle,
+                                    enabled = isConnected,
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Text(feat, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                                }
+                            } else {
+                                OutlinedButton(
+                                    onClick = onToggle,
+                                    enabled = isConnected,
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Text(feat, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                                }
+                            }
                         }
                     }
 
