@@ -106,10 +106,12 @@ object GithubBranchClient {
             blockers.add("KA2 is not connected over BLE.")
         }
 
-        val hasKa2Hardware = headOk("https://raw.githubusercontent.com/$cleanRepo/$branch/system/hardware/ka2/hardware.py")
+        val hasKa2Hardware =
+            headOk("https://raw.githubusercontent.com/$cleanRepo/$branch/system/hardware/ka2/hardware.py") ||
+                headOk("https://raw.githubusercontent.com/$cleanRepo/$branch/openpilot/common/hardware/ka2/hardware.py")
         val hasLaunchScript = headOk("https://raw.githubusercontent.com/$cleanRepo/$branch/launch_chffrplus.sh")
         if (!hasKa2Hardware || !hasLaunchScript) {
-            blockers.add("Branch '$branch' is missing KA2 boot/hardware files (system/hardware/ka2/hardware.py or launch_chffrplus.sh). Refusing to prevent bricking.")
+            blockers.add("Branch '$branch' is missing KA2 boot/hardware files (hardware.py or launch_chffrplus.sh). Refusing to prevent bricking.")
         }
 
         val launchEnv = fetchText("https://raw.githubusercontent.com/$cleanRepo/$branch/launch_env.sh")
