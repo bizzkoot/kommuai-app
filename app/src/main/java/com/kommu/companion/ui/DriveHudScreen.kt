@@ -850,7 +850,7 @@ private fun FilteredRoadCanvas(
         drawSimple2dCar(
             centerBottom = Offset(w / 2f, egoBottomY),
             scale = egoScale,
-            bodyColor = Color(0xFFE5E7EB),
+            bodyColor = Color(0xFFB8C4D4),
             accentColor = if (drive.enabled) Color(0xFF22C55E) else Color(0xFF3B82F6),
         )
     }
@@ -1026,15 +1026,15 @@ private fun LaneHugArcOverlay(
                 modifier = Modifier
                     .size(28.dp)
                     .clip(CircleShape)
-                    .background(Color(0x550B101A))
-                    .border(1.dp, if (canLeft) Color(0x44FFFFFF) else Color(0x1FFFFFFF), CircleShape)
+                    .background(Color(0xCC0B101A))
+                    .border(1.dp, if (canLeft) Color(0x66FFFFFF) else Color(0x33FFFFFF), CircleShape)
                     .clickable(enabled = canLeft) { onNudge(-0.05) },
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
                     imageVector = Icons.Default.ChevronLeft,
                     contentDescription = "Hug Left",
-                    tint = if (canLeft) Color.White else Color(0x559CA3AF),
+                    tint = if (canLeft) Color.White else Color(0x889CA3AF),
                     modifier = Modifier.size(18.dp),
                 )
             }
@@ -1060,19 +1060,25 @@ private fun LaneHugArcOverlay(
                     return Offset(x, y)
                 }
 
-                // Base translucent arc track
+                // High-contrast dark outer casing so the arc pops over both car body and cabin
                 val trackPath = Path().apply {
                     moveTo(startX, endY)
                     quadraticBezierTo(ctrlX, ctrlY, endX, endY)
                 }
                 drawPath(
                     path = trackPath,
-                    color = Color(0x664B5563),
+                    color = Color(0xCC0B101A),
+                    style = Stroke(width = 11.dp.toPx(), cap = StrokeCap.Round),
+                )
+                // Solid muted slate arc track
+                drawPath(
+                    path = trackPath,
+                    color = Color(0xE6334155),
                     style = Stroke(width = 7.dp.toPx(), cap = StrokeCap.Round),
                 )
                 drawPath(
                     path = trackPath,
-                    color = Color(0x28FFFFFF),
+                    color = Color(0x38FFFFFF),
                     style = Stroke(width = 1.dp.toPx(), cap = StrokeCap.Round),
                 )
 
@@ -1091,15 +1097,15 @@ private fun LaneHugArcOverlay(
                     }
                     drawPath(
                         path = demandPath,
-                        color = Color(0xAA38BDF8),
+                        color = Color(0xFF38BDF8),
                         style = Stroke(width = 5.dp.toPx(), cap = StrokeCap.Round),
                     )
                 }
 
-                // Subtle center tick
+                // Crisp center tick
                 val centerPt = pointOnArc(0.5f)
                 drawLine(
-                    color = Color(0x88FFFFFF),
+                    color = Color(0xE6FFFFFF),
                     start = Offset(centerPt.x, centerPt.y - 4.dp.toPx()),
                     end = Offset(centerPt.x, centerPt.y + 4.dp.toPx()),
                     strokeWidth = 1.5.dp.toPx(),
@@ -1108,8 +1114,12 @@ private fun LaneHugArcOverlay(
 
                 // Manual Lane Hug target knob along the arc
                 val knobPt = pointOnArc((0.5f + offsetNorm * 0.5f).coerceIn(0f, 1f))
-                val knobColor = if (enabled) Color.White else Color(0x889CA3AF)
-                val ringColor = if (pathOffset != 0.0 && enabled) Color(0xFF4ADE80) else Color(0x99374151)
+                val knobColor = if (enabled) Color.White else Color(0xFFCBD5E1)
+                val ringColor = when {
+                    pathOffset != 0.0 && enabled -> Color(0xFF4ADE80)
+                    enabled -> Color(0xFF0F172A)
+                    else -> Color(0xCC0F172A)
+                }
                 drawCircle(color = ringColor, radius = 6.5.dp.toPx(), center = knobPt)
                 drawCircle(color = knobColor, radius = 4.2.dp.toPx(), center = knobPt)
             }
@@ -1118,15 +1128,15 @@ private fun LaneHugArcOverlay(
                 modifier = Modifier
                     .size(28.dp)
                     .clip(CircleShape)
-                    .background(Color(0x550B101A))
-                    .border(1.dp, if (canRight) Color(0x44FFFFFF) else Color(0x1FFFFFFF), CircleShape)
+                    .background(Color(0xCC0B101A))
+                    .border(1.dp, if (canRight) Color(0x66FFFFFF) else Color(0x33FFFFFF), CircleShape)
                     .clickable(enabled = canRight) { onNudge(0.05) },
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
                     imageVector = Icons.Default.ChevronRight,
                     contentDescription = "Hug Right",
-                    tint = if (canRight) Color.White else Color(0x559CA3AF),
+                    tint = if (canRight) Color.White else Color(0x889CA3AF),
                     modifier = Modifier.size(18.dp),
                 )
             }
@@ -1137,8 +1147,8 @@ private fun LaneHugArcOverlay(
             fontSize = 10.sp,
             fontWeight = FontWeight.SemiBold,
             color = when {
-                !enabled -> Color(0xFF6B7280)
-                pathOffset == 0.0 -> Color(0xFF9CA3AF)
+                !enabled -> Color(0xFF94A3B8)
+                pathOffset == 0.0 -> Color(0xFFE2E8F0)
                 else -> Color(0xFF4ADE80)
             },
             modifier = Modifier
