@@ -15,6 +15,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Changed
 - Hide legacy **Conditional Experimental Mode** controls when the connected firmware does not expose them (e.g. openpilot 1.0 branches with Autospeed).
+- **Features Package** flags are now gated by car model (`lks-tactile` and `stock-acc` are Proton-only, `ignore-dm` for all), rendered as filled/outlined buttons, and described in plain English; the DNGA/Perodua warning card is hidden for Proton.
+- **Drive HUD** Lane Hug arc and ego car got higher contrast (dark casing stroke, brighter track/steering trail/knob, opaque chevron buttons) so they stay readable over the road view.
 
 ## [0.1.0] - 2026-12-23
 
