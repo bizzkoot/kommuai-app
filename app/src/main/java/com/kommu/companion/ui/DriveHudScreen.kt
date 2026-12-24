@@ -3,9 +3,13 @@ package com.kommu.companion.ui
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ChevronLeft
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.VolumeOff
@@ -379,6 +383,24 @@ fun DriveHudScreen(
                         .padding(bottom = 118.dp),
                 )
             }
+
+            // Curved Lane Hug + live steeringDemand arc overlay
+            val pathOffset = dev.drivePathOffset.toDoubleOrNull() ?: 0.0
+            val hugEnabled = bleStatus == BleConnectionStatus.CONNECTED && dev.supportsDrivePathOffset
+            val setPathOffset: (Double) -> Unit = { next ->
+                val clamped = kotlin.math.round(next.coerceIn(-0.25, 0.25) * 100.0) / 100.0
+                repo.saveConfig(mapOf("DrivePathOffset" to if (clamped == 0.0) "0.0" else "%.2f".format(clamped)))
+            }
+            LaneHugArcOverlay(
+                pathOffset = pathOffset,
+                steeringDemand = smoothedDrive.steeringDemand,
+                enabled = hugEnabled,
+                onNudge = { delta -> setPathOffset(pathOffset + delta) },
+                onReset = { setPathOffset(0.0) },
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 6.dp),
+            )
         }
 
         // Alerts Card (if active) — prominence scaled by alertSize (full / mid / small)
@@ -421,53 +443,6 @@ fun DriveHudScreen(
                     }
                 }
             }
-        }
-
-        // Quick Lane Hug controls (DrivePathOffset: -0.25..+0.25 m in 0.05 m steps)
-        val pathOffset = dev.drivePathOffset.toDoubleOrNull() ?: 0.0
-        val hugEnabled = bleStatus == BleConnectionStatus.CONNECTED && dev.supportsDrivePathOffset
-        val hugLabel = when {
-            pathOffset > 0.0 -> "Right +%.2f m".format(pathOffset)
-            pathOffset < 0.0 -> "Left %.2f m".format(-pathOffset)
-            else -> "Center"
-        }
-        val setPathOffset: (Double) -> Unit = { next ->
-            val clamped = kotlin.math.round(next.coerceIn(-0.25, 0.25) * 100.0) / 100.0
-            repo.saveConfig(mapOf("DrivePathOffset" to if (clamped == 0.0) "0.0" else "%.2f".format(clamped)))
-        }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "Lane Hug",
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = Color(0xFFF3F4F6),
-                )
-                Text(
-                    text = hugLabel,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (pathOffset == 0.0) Color(0xFF9CA3AF) else Color(0xFF4ADE80),
-                )
-            }
-            OutlinedButton(
-                onClick = { setPathOffset(pathOffset - 0.05) },
-                enabled = hugEnabled && pathOffset > -0.249,
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-            ) { Text("◀ Left", style = MaterialTheme.typography.labelSmall, maxLines = 1) }
-            OutlinedButton(
-                onClick = { setPathOffset(0.0) },
-                enabled = hugEnabled && pathOffset != 0.0,
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-            ) { Text("Center", style = MaterialTheme.typography.labelSmall, maxLines = 1) }
-            OutlinedButton(
-                onClick = { setPathOffset(pathOffset + 0.05) },
-                enabled = hugEnabled && pathOffset < 0.249,
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-            ) { Text("Right ▶", style = MaterialTheme.typography.labelSmall, maxLines = 1) }
         }
 
         // Quick In-Car Action Chips
@@ -1017,4 +992,159 @@ private fun DrawScope.drawSimple2dCar(
         size = Size(carW * 0.68f, 4.5f * scale),
         cornerRadius = CornerRadius(2f * scale, 2f * scale),
     )
+}
+
+@Composable
+private fun LaneHugArcOverlay(
+    pathOffset: Double,
+    steeringDemand: Double,
+    enabled: Boolean,
+    onNudge: (Double) -> Unit,
+    onReset: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val label = when {
+        pathOffset > 0.0 -> "R +%.2f m".format(pathOffset)
+        pathOffset < 0.0 -> "L %.2f m".format(-pathOffset)
+        else -> "CENTER"
+    }
+    val offsetNorm = (pathOffset / 0.25).coerceIn(-1.0, 1.0).toFloat()
+    val demandNorm = steeringDemand.coerceIn(-1.0, 1.0).toFloat()
+    val canLeft = enabled && pathOffset > -0.249
+    val canRight = enabled && pathOffset < 0.249
+    val canReset = enabled && pathOffset != 0.0
+
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(28.dp)
+                    .clip(CircleShape)
+                    .background(Color(0x550B101A))
+                    .border(1.dp, if (canLeft) Color(0x44FFFFFF) else Color(0x1FFFFFFF), CircleShape)
+                    .clickable(enabled = canLeft) { onNudge(-0.05) },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Default.ChevronLeft,
+                    contentDescription = "Hug Left",
+                    tint = if (canLeft) Color.White else Color(0x559CA3AF),
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+
+            Canvas(
+                modifier = Modifier
+                    .width(176.dp)
+                    .height(26.dp)
+                    .clip(RoundedCornerShape(13.dp))
+                    .clickable(enabled = canReset) { onReset() },
+            ) {
+                val padX = 10.dp.toPx()
+                val startX = padX
+                val endX = size.width - padX
+                val endY = size.height - 6.dp.toPx()
+                val ctrlX = size.width / 2f
+                val ctrlY = -4.dp.toPx()
+
+                fun pointOnArc(t: Float): Offset {
+                    val u = 1f - t
+                    val x = u * u * startX + 2f * u * t * ctrlX + t * t * endX
+                    val y = u * u * endY + 2f * u * t * ctrlY + t * t * endY
+                    return Offset(x, y)
+                }
+
+                // Base translucent arc track
+                val trackPath = Path().apply {
+                    moveTo(startX, endY)
+                    quadraticBezierTo(ctrlX, ctrlY, endX, endY)
+                }
+                drawPath(
+                    path = trackPath,
+                    color = Color(0x664B5563),
+                    style = Stroke(width = 7.dp.toPx(), cap = StrokeCap.Round),
+                )
+                drawPath(
+                    path = trackPath,
+                    color = Color(0x28FFFFFF),
+                    style = Stroke(width = 1.dp.toPx(), cap = StrokeCap.Round),
+                )
+
+                // Reactive model steeringDemand segment from center
+                if (kotlin.math.abs(demandNorm) > 0.02f) {
+                    val tCenter = 0.5f
+                    val tDemand = (0.5f + demandNorm * 0.5f).coerceIn(0f, 1f)
+                    val tMin = minOf(tCenter, tDemand)
+                    val tMax = maxOf(tCenter, tDemand)
+                    val demandPath = Path()
+                    val steps = 16
+                    for (i in 0..steps) {
+                        val t = tMin + (tMax - tMin) * (i.toFloat() / steps)
+                        val pt = pointOnArc(t)
+                        if (i == 0) demandPath.moveTo(pt.x, pt.y) else demandPath.lineTo(pt.x, pt.y)
+                    }
+                    drawPath(
+                        path = demandPath,
+                        color = Color(0xAA38BDF8),
+                        style = Stroke(width = 5.dp.toPx(), cap = StrokeCap.Round),
+                    )
+                }
+
+                // Subtle center tick
+                val centerPt = pointOnArc(0.5f)
+                drawLine(
+                    color = Color(0x88FFFFFF),
+                    start = Offset(centerPt.x, centerPt.y - 4.dp.toPx()),
+                    end = Offset(centerPt.x, centerPt.y + 4.dp.toPx()),
+                    strokeWidth = 1.5.dp.toPx(),
+                    cap = StrokeCap.Round,
+                )
+
+                // Manual Lane Hug target knob along the arc
+                val knobPt = pointOnArc((0.5f + offsetNorm * 0.5f).coerceIn(0f, 1f))
+                val knobColor = if (enabled) Color.White else Color(0x889CA3AF)
+                val ringColor = if (pathOffset != 0.0 && enabled) Color(0xFF4ADE80) else Color(0x99374151)
+                drawCircle(color = ringColor, radius = 6.5.dp.toPx(), center = knobPt)
+                drawCircle(color = knobColor, radius = 4.2.dp.toPx(), center = knobPt)
+            }
+
+            Box(
+                modifier = Modifier
+                    .size(28.dp)
+                    .clip(CircleShape)
+                    .background(Color(0x550B101A))
+                    .border(1.dp, if (canRight) Color(0x44FFFFFF) else Color(0x1FFFFFFF), CircleShape)
+                    .clickable(enabled = canRight) { onNudge(0.05) },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Default.ChevronRight,
+                    contentDescription = "Hug Right",
+                    tint = if (canRight) Color.White else Color(0x559CA3AF),
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        }
+
+        Text(
+            text = label,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = when {
+                !enabled -> Color(0xFF6B7280)
+                pathOffset == 0.0 -> Color(0xFF9CA3AF)
+                else -> Color(0xFF4ADE80)
+            },
+            modifier = Modifier
+                .clip(RoundedCornerShape(6.dp))
+                .clickable(enabled = canReset) { onReset() }
+                .padding(horizontal = 6.dp, vertical = 1.dp),
+        )
+    }
 }
