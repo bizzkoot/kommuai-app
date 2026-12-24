@@ -852,7 +852,9 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
                         Spacer(Modifier.weight(1f))
                         Button(
                             onClick = {
-                                if (repoValid) repo.setUpdaterRemote(repoInput.trim())
+                                if (repoValid && repoInput.trim().lowercase() != dev.updaterOriginRepo.trim().lowercase()) {
+                                    repo.setUpdaterRemote(repoInput.trim())
+                                }
                                 scope.launch {
                                     branchesLoading = true
                                     branchError = null
@@ -914,7 +916,9 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
                         onClick = {
                             val b = branchInput.trim()
                             if (b.isNotEmpty()) {
-                                if (repoValid) repo.setUpdaterRemote(repoInput.trim())
+                                if (repoValid && repoInput.trim().lowercase() != dev.updaterOriginRepo.trim().lowercase()) {
+                                    repo.setUpdaterRemote(repoInput.trim())
+                                }
                                 scope.launch {
                                     safetyChecking = true
                                     val res = GithubBranchClient.runAntiBrickSafetyCheck(repoInput, b, dev)
