@@ -505,7 +505,7 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
                                         enabled = subEnabled,
                                         onCheckedChange = { newVal ->
                                             subChecked = newVal
-                                            repo.saveConfig(mapOf(configKey to if (newVal) "1" else "0"))
+                                            repo.setToggle(configKey, newVal)
                                         },
                                     )
                                 }
@@ -515,6 +515,43 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
                     }
 
                     // Phase 2 capability-gated toggles
+                    val phase2Helps = mapOf(
+                        "DisengageOnAccelerator" to OptionHelp(
+                            key = "DisengageOnAccelerator",
+                            title = "Disengage on Accelerator",
+                            technical = "When ON, pressing the accelerator pedal above the override threshold disengages openpilot (same as cancel).",
+                            beforeOff = "OFF: Pressing gas while engaged lets you speed up temporarily and resume ACC when released.",
+                            afterOn = "ON: Pressing gas cancels engagement completely; you must re-engage cruise afterwards.",
+                        ),
+                        "AlwaysOnDM" to OptionHelp(
+                            key = "AlwaysOnDM / AlwaysOnDMLock",
+                            title = "Always-On Driver Monitoring",
+                            technical = "Keeps driver monitoring (DM) active even when openpilot is offroad/disengaged. AlwaysOnDMLock is read-only and locks DM on.",
+                            beforeOff = "OFF: DM only monitors your attention while driving assistance is engaged.",
+                            afterOn = "ON: DM watches your face/attention at all times, including manual driving (shows DM alerts).",
+                        ),
+                        "RecordAudio" to OptionHelp(
+                            key = "RecordAudio",
+                            title = "Record Audio",
+                            technical = "Enables microphone audio capture in loggerd/qcamera recordings alongside dashcam segments.",
+                            beforeOff = "OFF: Dashcam clips are video-only (no cabin audio).",
+                            afterOn = "ON: Records cabin audio with driving clips (privacy: audio is saved to storage).",
+                        ),
+                        "ShowDebugInfo" to OptionHelp(
+                            key = "ShowDebugInfo",
+                            title = "Show Debug Info",
+                            technical = "Draws openpilot on-device debug overlay/telemetry on KA2's local display output.",
+                            beforeOff = "OFF: Clean driving view on KA2 display.",
+                            afterOn = "ON: Overlay with frame times, state, and tuning diagnostics for debugging.",
+                        ),
+                        "NavigationEnabled" to OptionHelp(
+                            key = "NavigationEnabled",
+                            title = "Navigation Enabled",
+                            technical = "Master enable for the navigation stack (navd/navigationd) and its route guidance in openpilot.",
+                            beforeOff = "OFF: Navigation commands/routes are ignored by KA2.",
+                            afterOn = "ON: KA2 accepts app routes and displays turn-by-turn guidance.",
+                        ),
+                    )
                     val phase2Toggles = listOf(
                         Triple("DisengageOnAccelerator", "Disengage on Accelerator", dev.supportsDisengageOnAccelerator to dev.disengageOnAccelerator),
                         Triple("AlwaysOnDM", "Always-On Driver Monitoring", dev.supportsAlwaysOnDm to dev.alwaysOnDm),
@@ -523,29 +560,42 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
                         Triple("NavigationEnabled", "Navigation Enabled", dev.supportsNavigationEnabled to dev.navigationEnabled),
                     )
                     phase2Toggles.filter { (key, label, cap) ->
-                        cap.first && (query.isEmpty() || matches(key) || matches(label))
+                        val help = phase2Helps[key]
+                        cap.first && (query.isEmpty() || matches(key) || matches(label) ||
+                            (help != null && (matches(help.title) || matches(help.technical))))
                     }.forEach { (key, label, cap) ->
+                        val help = phase2Helps.getValue(key)
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .combinedClickable(
+                                    onClick = {},
+                                    onLongClick = { helpDialog = help },
+                                )
                                 .padding(vertical = 4.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(label)
-                                if (key == "AlwaysOnDM" && dev.supportsAlwaysOnDmLock) {
-                                    Text(
-                                        text = "AlwaysOnDMLock: ${if (dev.alwaysOnDmLock) "Locked ON" else "Unlocked"}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = Color(0xFF9CA3AF),
-                                    )
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f, fill = false)) {
+                                    Text(label)
+                                    if (key == "AlwaysOnDM" && dev.supportsAlwaysOnDmLock) {
+                                        Text(
+                                            text = "AlwaysOnDMLock: ${if (dev.alwaysOnDmLock) "Locked ON" else "Unlocked"}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = Color(0xFF9CA3AF),
+                                        )
+                                    }
                                 }
+                                HelpIconButton(help) { helpDialog = it }
                             }
                             Switch(
                                 checked = cap.second,
                                 enabled = isConnected,
-                                onCheckedChange = { repo.saveConfig(mapOf(key to if (it) "1" else "0")) },
+                                onCheckedChange = { repo.setToggle(key, it) },
                             )
                         }
                         HorizontalDivider(color = Color(0xFF262C3A))
@@ -577,7 +627,7 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
                             Switch(
                                 checked = dev.curveSpeedControllerEnabled,
                                 enabled = isConnected,
-                                onCheckedChange = { repo.saveConfig(mapOf("CurveSpeedControllerEnabled" to if (it) "1" else "0")) },
+                                onCheckedChange = { repo.setToggle("CurveSpeedControllerEnabled", it) },
                             )
                         }
                         if (dev.curveSpeedControllerEnabled) {
@@ -603,11 +653,21 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
                                 }
                             }
                             Spacer(Modifier.height(4.dp))
-                            Text(
-                                text = "Max lateral accel target (m/s²). Lower = earlier/slower corners.",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Color(0xFF9CA3AF),
-                            )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = "Max lateral accel target (m/s²). Lower = earlier/slower corners.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color(0xFF9CA3AF),
+                                    modifier = Modifier.weight(1f),
+                                )
+                                HelpIconButton(OptionHelp(
+                                    key = "CurveSpeedMaxLatAccel",
+                                    title = "Curve Speed Max Lateral Accel",
+                                    technical = "Target lateral acceleration (m/s²) used to compute safe corner speed (v = sqrt(a_lat / curvature)). Values outside 1.2-2.5 are clamped by KA2.",
+                                    beforeOff = "1.4 Conservative: slows earlier, most comfortable for passengers.",
+                                    afterOn = "1.8 Balanced (default) / 2.2 Dynamic: corners taken faster, less slowdown.",
+                                )) { helpDialog = it }
+                            }
                         }
                         HorizontalDivider(color = Color(0xFF262C3A))
                     }
@@ -960,12 +1020,22 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
                         Text("Right (+0.25m)", style = MaterialTheme.typography.labelSmall, color = Color(0xFF9CA3AF))
                     }
                     Spacer(Modifier.height(10.dp))
-                    Text(
-                        text = "Corner Lookahead (earlier turn-in)",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = Color(0xFFF3F4F6),
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = "Corner Lookahead (earlier turn-in)",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color(0xFFF3F4F6),
+                            modifier = Modifier.weight(1f),
+                        )
+                        HelpIconButton(OptionHelp(
+                            key = "CornerLookahead",
+                            title = "Corner Lookahead",
+                            technical = "Extra seconds added to the lookahead when sampling model yaw for steering, so turn-in starts earlier. Saved to KA2 ka2_lat_tune; requires service restart.",
+                            beforeOff = "0.00s Stock: standard openpilot steering timing.",
+                            afterOn = "+0.10s / +0.20s: steering starts turning earlier before a corner (can feel eager on straights).",
+                        )) { helpDialog = it }
+                    }
                     Text(
                         text = "Samples the model's planned yaw slightly further ahead so steering starts turning earlier before a corner. Restart KA2 service to apply.",
                         style = MaterialTheme.typography.labelSmall,
@@ -1039,12 +1109,22 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Column(modifier = Modifier.padding(10.dp)) {
-                            Text(
-                                text = "⚠ EXPERIMENTAL: DNGA Steering Ramp Rate (STEER_DELTA_UP)",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = Color(0xFFFACC15),
-                            )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = "⚠ EXPERIMENTAL: DNGA Steering Ramp Rate (STEER_DELTA_UP)",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFFFACC15),
+                                    modifier = Modifier.weight(1f),
+                                )
+                                HelpIconButton(OptionHelp(
+                                    key = "DngaSteerDeltaUp",
+                                    title = "DNGA Steering Ramp Rate",
+                                    technical = "Sets STEER_DELTA_UP steering torque ramp rate per second (3 = 150/s, 4 = 200/s, 5 = 250/s). Saved to KA2 ka2_lat_tune; restart service to apply.",
+                                    beforeOff = "3 Stock: safest, factory ramp rate; keep this if unsure.",
+                                    afterOn = "4 Responsive / 5 Tight: faster steering torque ramp; may reduce outer-lane drift but can feel twitchy.",
+                                )) { helpDialog = it }
+                            }
                             Spacer(Modifier.height(4.dp))
                             Text(
                                 text = "Increases how fast EPS steering torque ramps up (3 = 150/s Stock, 4 = 200/s, 5 = 250/s). Can reduce outer-lane drift, but higher values may feel sharper or twitchier on straight highways. Not enforced by panda safety firmware — test carefully and keep at 3 if unsure. Restart KA2 service to apply.",
@@ -1096,12 +1176,22 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
                     }
                     Spacer(Modifier.height(10.dp))
                     // Phase 1: FeaturesPackage chips (delimiter = ", ")
-                    Text(
-                        text = "FeaturesPackage",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = Color(0xFFF3F4F6),
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = "FeaturesPackage",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color(0xFFF3F4F6),
+                            modifier = Modifier.weight(1f),
+                        )
+                        HelpIconButton(OptionHelp(
+                            key = "FeaturesPackage",
+                            title = "Features Package",
+                            technical = "Writes FeaturesPackage (comma-separated) on KA2. Options: lks-tactile (tactile lane-keep steering feel), ignore-dm (bypass driver monitoring requirement), stock-acc (use vehicle stock ACC instead of openpilot longitudinal).",
+                            beforeOff = "None selected: default openpilot behavior with normal DM and openpilot ACC.",
+                            afterOn = "Selected chips are active immediately; combinations are combined by the firmware feature parser.",
+                        )) { helpDialog = it }
+                    }
                     val allowedFeatures = listOf("lks-tactile", "ignore-dm", "stock-acc")
                     val activeFeatures = remember(dev.featuresPackage) {
                         dev.featuresPackage.split(",")
@@ -1132,12 +1222,22 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
                     // Phase 2: LongitudinalPersonality selector (capability-gated)
                     if (dev.supportsLongitudinalPersonality) {
                         Spacer(Modifier.height(10.dp))
-                        Text(
-                            text = "Longitudinal Personality",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Color(0xFFF3F4F6),
-                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = "Longitudinal Personality",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color(0xFFF3F4F6),
+                                modifier = Modifier.weight(1f),
+                            )
+                            HelpIconButton(OptionHelp(
+                                key = "LongitudinalPersonality",
+                                title = "Longitudinal Personality",
+                                technical = "Sets LongitudinalPersonality (2 Relaxed, 1 Standard, 0 Aggressive) controlling following distance and acceleration response.",
+                                beforeOff = "Standard (1): balanced gap and acceleration.",
+                                afterOn = "Relaxed (2): larger following gap, gentler accel; Aggressive (0): closer gap, quicker accel.",
+                            )) { helpDialog = it }
+                        }
                         Spacer(Modifier.height(4.dp))
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -1170,12 +1270,24 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text(
-                                text = "Initial Cruise Speed: ${dev.initialCruiseSpeedKph} km/h",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = Color(0xFFF3F4F6),
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Text(
+                                    text = "Initial Cruise Speed: ${dev.initialCruiseSpeedKph} km/h",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color(0xFFF3F4F6),
+                                )
+                                HelpIconButton(OptionHelp(
+                                    key = "InitialCruiseSpeedKph",
+                                    title = "Initial Cruise Speed",
+                                    technical = "Sets InitialCruiseSpeedKph (20-130 km/h, 5 km/h steps) used as the starting cruise set speed before the driver adjusts it.",
+                                    beforeOff = "40 km/h default: conservative starting set speed.",
+                                    afterOn = "Custom value: cruise engages at this speed right after resume/engage (clamped to car limits).",
+                                )) { helpDialog = it }
+                            }
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 OutlinedButton(
                                     onClick = {
