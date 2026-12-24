@@ -98,6 +98,13 @@ dependencies {
     // Phone GPS
     implementation("com.google.android.gms:play-services-location:21.3.0")
 
+    // Phase 4: In-App UI Replay (Media3 ExoPlayer)
+    implementation("androidx.media3:media3-exoplayer:1.4.1")
+    implementation("androidx.media3:media3-ui:1.4.1")
+
+    // Phase 5: Android Auto / StarPort-lite (Car App Library)
+    implementation("androidx.car.app:app:1.4.0")
+
     debugImplementation("androidx.compose.ui:ui-tooling")
     testImplementation("junit:junit:4.13.2")
 }

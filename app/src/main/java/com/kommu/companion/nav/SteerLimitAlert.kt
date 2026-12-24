@@ -7,6 +7,12 @@ import kotlin.math.floor
 import kotlin.math.sin
 import kotlin.math.sqrt
 
+enum class SteerAlertSensitivity(val label: String, val warnLatAccelMps2: Double) {
+    CONSERVATIVE("Conservative", 1.2),
+    STANDARD("Standard", 1.5),
+    RELAXED("Relaxed", 1.9),
+}
+
 data class SteerTakeoverWarning(
     val text: String,
     val detail: String,
@@ -75,13 +81,15 @@ object SteerLimitAlert {
         cornerDistanceM: Double,
         cornerKey: String,
         engaged: Boolean,
+        sensitivity: SteerAlertSensitivity = SteerAlertSensitivity.STANDARD,
     ): SteerTakeoverWarning? {
         if (speedMps < MIN_SPEED_MPS || maxCurvature < MIN_CURVATURE) return null
         val latAccel = speedMps * speedMps * maxCurvature
-        val sharpCorner = maxCurvature >= SHARP_CURVATURE && latAccel > WARN_LAT_ACCEL_MPS2
+        val warnLatAccel = sensitivity.warnLatAccelMps2
+        val sharpCorner = maxCurvature >= SHARP_CURVATURE && latAccel > warnLatAccel
         if (!sharpCorner && latAccel <= HIGH_SPEED_LAT_ACCEL_MPS2) return null
 
-        val safeKph = floor(sqrt(WARN_LAT_ACCEL_MPS2 / maxCurvature) * 3.6)
+        val safeKph = floor(sqrt(warnLatAccel / maxCurvature) * 3.6)
             .toInt().coerceAtLeast(10)
         val etaSec = cornerDistanceM / speedMps
         val urgent = etaSec <= URGENT_ETA_SEC

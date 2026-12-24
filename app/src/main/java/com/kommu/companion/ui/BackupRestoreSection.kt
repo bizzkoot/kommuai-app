@@ -15,6 +15,23 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+/**
+ * Persistent KA2 param keys covered by Phase 2 & Phase 6 backup/restore metadata.
+ */
+val KA2_PERSISTENT_BACKUP_KEYS = listOf(
+    "FeaturesPackage",
+    "LongitudinalPersonality",
+    "InitialCruiseSpeedKph",
+    "DisengageOnAccelerator",
+    "AlwaysOnDM",
+    "AlwaysOnDMLock",
+    "RecordAudio",
+    "ShowDebugInfo",
+    "NavigationEnabled",
+    "CurveSpeedControllerEnabled",
+    "CurveSpeedMaxLatAccel",
+)
+
 @Composable
 fun BackupRestoreSection() {
     val context = LocalContext.current
@@ -72,7 +89,7 @@ fun BackupRestoreSection() {
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(
-                text = "Exports your paired KA2 address, navigation preferences, saved Home/Work/Favourites/Recents, and local drive logs into a portable JSON file.",
+                text = "Exports your paired KA2 address, navigation preferences, saved Home/Work/Favourites/Recents, local drive logs, and persistent KA2 tuning keys (${KA2_PERSISTENT_BACKUP_KEYS.joinToString(", ")}) into a portable JSON file.",
                 style = MaterialTheme.typography.bodySmall,
                 color = Color(0xFFD1D5DB),
             )

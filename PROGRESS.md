@@ -287,3 +287,14 @@
 - **App:** added **Lane Hug ◀ Left / Center / Right ▶** quick buttons in the Drive panel (`DriveHudScreen`, ±0.05 m steps) backed by `DrivePathOffset`; added `supportsDrivePathOffset` capability detection.
 - **Compatibility cleanup:** hide the legacy `ConditionalExperimentalMode` quick chip/settings row when the connected firmware no longer advertises it (openpilot 1.0 Autospeed), and clear stale toggle state on reconnect.
 - **Build/test:** `gradle -p /Users/muhammadfaiz/CustomAPP/kommuai-app testDebugUnitTest assembleDebug --offline` → `BUILD SUCCESSFUL`.
+
+### Session 25 — 2026-12-24 — Phases 1–6 Implementation (`op10` + StarPilot-Inspired Plan)
+- **Docs added:** `docs/OP10_COMPANION_REVIEW.md`, `docs/STARPILOT_FEATURE_ANALYSIS.md`, `docs/INTEGRATION_MASTER_PLAN.md` (explicitly excluding Sentry Mode and Model Manager).
+- **Firmware (`kommuai-op10` / `op10_pre_release_2`, uncommitted):**
+  - Phase 2 (`appbridged.py`): exposed `DisengageOnAccelerator`, `AlwaysOnDM`, `AlwaysOnDMLock` (read-only), `RecordAudio`, `ShowDebugInfo`, `NavigationEnabled`, `LongitudinalPersonality` (`0..2`), and `InitialCruiseSpeedKph` (`20..130`).
+  - Phase 6 (`params_keys.h`, `curve_speed.py`, `longitudinal_planner.py`, `appbridged.py`, `test_curve_speed.py`): opt-in `CurveSpeedControllerEnabled` (default `0`) + `CurveSpeedMaxLatAccel` (`1.2..2.5`, default `1.8`), low-pass curvature filter, `>= 0.3 s` persistence, lane-change/blinker suppression, `MAX_DECEL_MPS2 = 1.5`, `MIN_SPEED_MPS = 7.0`. `py_compile` passed (run `test_curve_speed.py` inside the KA2 Python env with `numpy`).
+- **App (`kommuai-app`, uncommitted):**
+  - Phase 1/2/3A/6 UI (`Ka2Repository.kt`, `DriveHudScreen.kt`, `DeviceSettingsScreen.kt`, `BackupRestoreSection.kt`): `eventHistory` sheet, `personality` badge, `alertSize` banner scaling, camera height `h`, `lastNavPosition`, collapsible `navControl` debug strip, `FeaturesPackage` chips, `tncAccepted` button, Settings Search + Drive Profile Presets, and capability-gated Phase 2 & 6 controls.
+  - Phase 3B/3C (`SteerLimitAlert.kt`, `MalaysiaOsmClient.kt`, `NavCoordinator.kt`, `SteerLimitAlertTest.kt`): `SteerAlertSensitivity` presets (`1.2` / `1.5` / `1.9 m/s²`, hard cap `2.4 m/s²`), `parseOsmMaxSpeedKph`, non-blocking 4s Overpass `fetchSpeedLimitKph`, unit tests.
+  - Phase 4 & 5 (`ui/VideoReplayScreen.kt`, `auto/KommuCarAppService.kt`, `auto/KommuCarSession.kt`, `auto/KommuNavScreen.kt`, `res/xml/automotive_app_desc.xml`): Media3 ExoPlayer UI Replay with `±1 s` sync nudge + StarPort-lite Android Auto `CarAppService` (`NavigationTemplate`). Wired `media3` + `androidx.car.app` in `app/build.gradle.kts` and `AndroidManifest.xml`.
+- **Verified:** `gradle -p /Users/muhammadfaiz/CustomAPP/kommuai-app testDebugUnitTest assembleDebug` → `BUILD SUCCESSFUL in 21s` (41 tasks, 0 errors).

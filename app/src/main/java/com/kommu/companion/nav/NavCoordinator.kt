@@ -42,6 +42,8 @@ data class NavUiState(
     val useMalayVoice: Boolean = false,
     val avoidTolls: Boolean = false,
     val avoidHighways: Boolean = false,
+    val steerAlertSensitivity: SteerAlertSensitivity = SteerAlertSensitivity.STANDARD,
+    val currentSpeedLimitKph: Int? = null,
     val savedPlaces: SavedPlacesState = SavedPlacesState(),
     val statusText: String = "Search a Malaysian destination",
     val simulating: Boolean = false,
@@ -73,6 +75,9 @@ class NavCoordinator(
             useMalayVoice = prefs.getBoolean("useMalayVoice", false),
             avoidTolls = prefs.getBoolean("avoidTolls", false),
             avoidHighways = prefs.getBoolean("avoidHighways", false),
+            steerAlertSensitivity = prefs.getString("steerAlertSensitivity", null)
+                ?.let { runCatching { SteerAlertSensitivity.valueOf(it) }.getOrNull() }
+                ?: SteerAlertSensitivity.STANDARD,
         )
     )
     val uiState: StateFlow<NavUiState> = _uiState.asStateFlow()
@@ -576,6 +581,11 @@ class NavCoordinator(
         _uiState.update { it.copy(useMalayVoice = next) }
     }
 
+    fun setSteerAlertSensitivity(sensitivity: SteerAlertSensitivity) {
+        prefs.edit().putString("steerAlertSensitivity", sensitivity.name).apply()
+        _uiState.update { it.copy(steerAlertSensitivity = sensitivity) }
+    }
+
     fun previewStep(delta: Int) {
         val route = _uiState.value.activeRoute ?: return
         val meaningful = meaningfulStepIndices(route)
@@ -816,6 +826,7 @@ class NavCoordinator(
                     cornerDistanceM = cornerDist,
                     cornerKey = cornerIdx.toString(),
                     engaged = ka2Fresh && ka2?.enabled == true,
+                    sensitivity = _uiState.value.steerAlertSensitivity,
                 )
             }
         }

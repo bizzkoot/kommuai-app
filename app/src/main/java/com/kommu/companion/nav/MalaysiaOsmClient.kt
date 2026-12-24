@@ -131,6 +131,12 @@ object MalaysiaOsmClient {
         .readTimeout(15, TimeUnit.SECONDS)
         .build()
 
+    private val overpassClient = OkHttpClient.Builder()
+        .connectTimeout(4, TimeUnit.SECONDS)
+        .readTimeout(4, TimeUnit.SECONDS)
+        .callTimeout(4, TimeUnit.SECONDS)
+        .build()
+
     private const val USER_AGENT = "KommuCompanion/0.1 (KA2 Android)"
 
     suspend fun searchPlaces(
@@ -1162,5 +1168,49 @@ object MalaysiaOsmClient {
         val a = sin(dLat / 2).pow(2) +
             cos(Math.toRadians(lat1)) * cos(Math.toRadians(lat2)) * sin(dLon / 2).pow(2)
         return 2 * r * atan2(sqrt(a), sqrt(1 - a))
+    }
+
+    /**
+     * Parses an OpenStreetMap `maxspeed` tag into km/h (display-only advisory).
+     * Handles numeric strings (`"60"`), unit suffixes (`"60 km/h"`, `"60kph"`),
+     * and common Malaysian symbolic tags (`"MY:national"`, `"MY:motorway"`, etc.).
+     */
+    fun parseOsmMaxSpeedKph(raw: String?): Int? {
+        val s = raw?.trim()?.lowercase() ?: return null
+        if (s.isEmpty() || s == "none" || s == "signals" || s == "variable" || s == "walk") return null
+        when (s) {
+            "my:motorway", "my:expressway" -> return 110
+            "my:national", "my:rural" -> return 90
+            "my:urban", "my:city" -> return 60
+        }
+        val match = Regex("""^(\d{1,3})(?:\s*(?:km/h|kph|kmh))?$""").matchEntire(s) ?: return null
+        val value = match.groupValues[1].toIntOrNull() ?: return null
+        return value.takeIf { it in 10..150 }
+    }
+
+    /**
+     * Lightweight, non-blocking Overpass lookup for the nearest road `maxspeed` tag.
+     * Uses a 4s timeout and returns `null` on any error or timeout so routing is never blocked.
+     */
+    suspend fun fetchSpeedLimitKph(lat: Double, lon: Double): Int? = withContext(Dispatchers.IO) {
+        try {
+            val query = "[out:json][timeout:4];way(around:25,$lat,$lon)[highway][maxspeed];out tags 1;"
+            val url = "https://overpass-api.de/api/interpreter".toHttpUrl().newBuilder()
+                .addQueryParameter("data", query)
+                .build()
+            val req = Request.Builder().url(url).header("User-Agent", USER_AGENT).build()
+            overpassClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@withContext null
+                val body = resp.body?.string() ?: return@withContext null
+                val elements = JSONObject(body).optJSONArray("elements") ?: return@withContext null
+                for (i in 0 until elements.length()) {
+                    val tags = elements.optJSONObject(i)?.optJSONObject("tags") ?: continue
+                    parseOsmMaxSpeedKph(tags.optString("maxspeed", null))?.let { return@withContext it }
+                }
+                null
+            }
+        } catch (_: Exception) {
+            null
+        }
     }
 }

@@ -44,9 +44,13 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
     val scanned by repo.ble.scannedDevices.collectAsState()
     val bleError by repo.ble.lastError.collectAsState()
     val dev by repo.deviceState.collectAsState()
+    val drive by repo.driveState.collectAsState()
 
     val scope = rememberCoroutineScope()
     var expandedSection by remember { mutableStateOf("toggles") }
+    var settingsSearch by remember { mutableStateOf("") }
+    var navControlExpanded by remember { mutableStateOf(false) }
+    var profileStatus by remember { mutableStateOf<String?>(null) }
     var wifiDialogSsid by remember { mutableStateOf<String?>(null) }
     var wifiPassword by remember { mutableStateOf("") }
     var confirmAction by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
@@ -262,6 +266,99 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
         }
 
         if (dev.dongleId.isNotBlank()) {
+            val query = settingsSearch.trim().lowercase()
+            val matches: (String) -> Boolean = { text -> query.isEmpty() || text.lowercase().contains(query) }
+            val togglesKeywords = "driving navigation toggles kommuassist lane departure auto lane change quiet mode conditional experimental driver camera nav desires longitudinal positioning disengage accelerator always on dm record audio show debug info curve speed"
+            val updatesKeywords = "software updates branch github repo check fetch install parked update mode"
+            val vehicleKeywords = "vehicle drive config path offset corner lookahead dnga steering ramp rate steer delta longitudinal personality initial cruise speed features package lks-tactile ignore-dm stock-acc gsm apn car model"
+            val wifiKeywords = "wifi hotspot scan connect forget network"
+            val sshKeywords = "ssh github keys public key"
+            val systemKeywords = "system maintenance phone gps ka2 gps remote support reset calibration format sd reboot camera height h nav control debug last nav position accept terms training tnc"
+
+            val showTogglesSection = query.isEmpty() || matches(togglesKeywords) || toggleOptions.any { matches(it.title) || matches(it.key) || matches(it.technical) }
+            val showUpdatesSection = query.isEmpty() || matches(updatesKeywords)
+            val showVehicleSection = query.isEmpty() || matches(vehicleKeywords)
+            val showWifiSection = query.isEmpty() || matches(wifiKeywords)
+            val showSshSection = query.isEmpty() || matches(sshKeywords)
+            val showSystemSection = query.isEmpty() || matches(systemKeywords)
+
+            // Settings Search Bar
+            item {
+                OutlinedTextField(
+                    value = settingsSearch,
+                    onValueChange = { settingsSearch = it },
+                    label = { Text("Search settings (e.g. cruise, dm, curve, offset)") },
+                    singleLine = true,
+                    trailingIcon = {
+                        if (settingsSearch.isNotEmpty()) {
+                            TextButton(onClick = { settingsSearch = "" }) { Text("Clear") }
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+
+            // Drive Profile Presets (only sends supported keys)
+            item {
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Drive Profile Presets", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                        val applyProfile: (String, Int, String, String, Int) -> Unit = { name, personality, offset, lookahead, cruise ->
+                            val cfg = mutableMapOf<String, Any?>()
+                            val applied = mutableListOf<String>()
+                            if (dev.supportsLongitudinalPersonality) {
+                                cfg["LongitudinalPersonality"] = personality.toString()
+                                applied.add("personality=$personality")
+                            }
+                            if (dev.supportsDrivePathOffset) {
+                                cfg["DrivePathOffset"] = offset
+                                applied.add("offset=$offset")
+                            }
+                            if (dev.supportsCornerLookahead) {
+                                cfg["CornerLookahead"] = lookahead
+                                applied.add("lookahead=${lookahead}s")
+                            }
+                            if (dev.supportsInitialCruiseSpeedKph) {
+                                cfg["InitialCruiseSpeedKph"] = cruise.toString()
+                                applied.add("cruise=${cruise}kph")
+                            }
+                            if (cfg.isNotEmpty()) {
+                                repo.saveConfig(cfg)
+                                profileStatus = "Applied $name: ${applied.joinToString(", ")}"
+                            } else {
+                                profileStatus = "No supported preset keys on this firmware."
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            OutlinedButton(
+                                onClick = { applyProfile("City Comfort", 2, "0.0", "0.0", 40) },
+                                enabled = isConnected,
+                                modifier = Modifier.weight(1f),
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
+                            ) { Text("City Comfort", style = MaterialTheme.typography.labelSmall, maxLines = 1) }
+                            OutlinedButton(
+                                onClick = { applyProfile("Highway", 1, "0.0", "0.10", 90) },
+                                enabled = isConnected,
+                                modifier = Modifier.weight(1f),
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
+                            ) { Text("Highway", style = MaterialTheme.typography.labelSmall, maxLines = 1) }
+                            OutlinedButton(
+                                onClick = { applyProfile("Tune Test", 0, "0.0", "0.20", 60) },
+                                enabled = isConnected,
+                                modifier = Modifier.weight(1f),
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
+                            ) { Text("Tune Test", style = MaterialTheme.typography.labelSmall, maxLines = 1) }
+                        }
+                        profileStatus?.let {
+                            Text(it, style = MaterialTheme.typography.labelSmall, color = Color(0xFF4ADE80))
+                        }
+                    }
+                }
+            }
+
             // Device Summary (dimmed when disconnected)
             item {
                 Card(
@@ -277,6 +374,9 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
                         )
                         Text("Version: ${dev.currentVersion} (${dev.gitCommit}) • OS ${dev.osVersion}")
                         Text("Car: ${dev.carName.ifBlank { "Auto" }} • State: ${dev.state}")
+                        drive.cameraHeightM?.let { h ->
+                            Text("Camera Height (h): %.2f m".format(h), style = MaterialTheme.typography.bodySmall, color = Color(0xFF93C5FD))
+                        }
                         Text("Wi-Fi: ${dev.activeWlanSsid.ifBlank { "None" }} (${dev.localIp}) • Net: ${dev.networkType}")
                         Text("SIM: ${dev.simStatus.ifBlank { "-" }} • Storage/Upload: ${dev.remainingDataUpload}")
                     }
@@ -284,16 +384,18 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
             }
 
             // 1. Driving & Navigation Toggles
+            if (showTogglesSection) {
             item {
                 ExpandableSection(
                     title = "Driving & Navigation Toggles",
                     subtitle = "Hold any option (or tap ⓘ) for full guide",
-                    expanded = expandedSection == "toggles",
+                    expanded = query.isNotEmpty() || expandedSection == "toggles",
                     enabled = isConnected,
                     onToggle = { expandedSection = if (expandedSection == "toggles") "" else "toggles" },
                 ) {
                     toggleOptions
                         .filterNot { it.key == "ConditionalExperimentalMode" && !dev.toggles.containsKey("ConditionalExperimentalMode") }
+                        .filter { query.isEmpty() || matches(it.title) || matches(it.key) || matches(it.technical) }
                         .forEach { opt ->
                         val checked = dev.toggles[opt.key] ?: false
                         Row(
@@ -411,10 +513,110 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
                         }
                         HorizontalDivider(color = Color(0xFF262C3A))
                     }
+
+                    // Phase 2 capability-gated toggles
+                    val phase2Toggles = listOf(
+                        Triple("DisengageOnAccelerator", "Disengage on Accelerator", dev.supportsDisengageOnAccelerator to dev.disengageOnAccelerator),
+                        Triple("AlwaysOnDM", "Always-On Driver Monitoring", dev.supportsAlwaysOnDm to dev.alwaysOnDm),
+                        Triple("RecordAudio", "Record Audio", dev.supportsRecordAudio to dev.recordAudio),
+                        Triple("ShowDebugInfo", "Show Debug Info", dev.supportsShowDebugInfo to dev.showDebugInfo),
+                        Triple("NavigationEnabled", "Navigation Enabled", dev.supportsNavigationEnabled to dev.navigationEnabled),
+                    )
+                    phase2Toggles.filter { (key, label, cap) ->
+                        cap.first && (query.isEmpty() || matches(key) || matches(label))
+                    }.forEach { (key, label, cap) ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 4.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(label)
+                                if (key == "AlwaysOnDM" && dev.supportsAlwaysOnDmLock) {
+                                    Text(
+                                        text = "AlwaysOnDMLock: ${if (dev.alwaysOnDmLock) "Locked ON" else "Unlocked"}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color(0xFF9CA3AF),
+                                    )
+                                }
+                            }
+                            Switch(
+                                checked = cap.second,
+                                enabled = isConnected,
+                                onCheckedChange = { repo.saveConfig(mapOf(key to if (it) "1" else "0")) },
+                            )
+                        }
+                        HorizontalDivider(color = Color(0xFF262C3A))
+                    }
+
+                    // Phase 6 Curve Speed Controller (capability-gated)
+                    if (dev.supportsCurveSpeedController && (query.isEmpty() || matches("curve speed controller csc lat accel"))) {
+                        val cscHelp = OptionHelp(
+                            key = "CurveSpeedControllerEnabled / CurveSpeedMaxLatAccel",
+                            title = "Curve Speed Controller (CSC)",
+                            technical = "Opt-in automatic slowdown ahead of sharp curves using vision path curvature (min floor ~25 km/h, gentle decel limit). Only active when openpilot longitudinal control is active.",
+                            beforeOff = "OFF: KA2 holds cruise speed through bends; you brake manually.",
+                            afterOn = "ON: Smoothly reduces target speed into sharp bends. Always stays ready for driver gas/brake override.",
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 4.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text("Curve Speed Controller (CSC)")
+                                HelpIconButton(cscHelp) { helpDialog = it }
+                            }
+                            Switch(
+                                checked = dev.curveSpeedControllerEnabled,
+                                enabled = isConnected,
+                                onCheckedChange = { repo.saveConfig(mapOf("CurveSpeedControllerEnabled" to if (it) "1" else "0")) },
+                            )
+                        }
+                        if (dev.curveSpeedControllerEnabled) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                listOf("1.4" to "1.4 Cons.", "1.8" to "1.8 Bal.", "2.2" to "2.2 Dyn.").forEach { (valStr, label) ->
+                                    val selected = (dev.curveSpeedMaxLatAccel.toDoubleOrNull() ?: 1.8) == (valStr.toDoubleOrNull() ?: 1.8)
+                                    if (selected) {
+                                        Button(
+                                            onClick = { repo.saveConfig(mapOf("CurveSpeedMaxLatAccel" to valStr)) },
+                                            enabled = isConnected,
+                                            modifier = Modifier.weight(1f),
+                                        ) { Text("$label", style = MaterialTheme.typography.labelSmall, maxLines = 1) }
+                                    } else {
+                                        OutlinedButton(
+                                            onClick = { repo.saveConfig(mapOf("CurveSpeedMaxLatAccel" to valStr)) },
+                                            enabled = isConnected,
+                                            modifier = Modifier.weight(1f),
+                                        ) { Text("$label", style = MaterialTheme.typography.labelSmall, maxLines = 1) }
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = "Max lateral accel target (m/s²). Lower = earlier/slower corners.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(0xFF9CA3AF),
+                            )
+                        }
+                        HorizontalDivider(color = Color(0xFF262C3A))
+                    }
                 }
+            }
             }
 
             // 2. Software Updates & Branch (with Anti-Brick Safety Gate)
+            if (showUpdatesSection) {
             item {
                 ExpandableSection(
                     title = "Software Updates & Branch",
@@ -429,7 +631,7 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
                             append(" • target: $targetCommit")
                         }
                     },
-                    expanded = expandedSection == "updates",
+                    expanded = query.isNotEmpty() || expandedSection == "updates",
                     enabled = isConnected,
                     onHelp = { helpDialog = updatesHelp },
                     onToggle = { expandedSection = if (expandedSection == "updates") "" else "updates" },
@@ -665,13 +867,15 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
                     ) { Text(if (safetyChecking) "Running Safety Check..." else "Verify & Switch Branch") }
                 }
             }
+            }
 
             // 3. Vehicle & Drive Config
+            if (showVehicleSection) {
             item {
                 ExpandableSection(
                     title = "Vehicle & Drive Config",
                     subtitle = dev.carName.ifBlank { "Auto" },
-                    expanded = expandedSection == "vehicle",
+                    expanded = query.isNotEmpty() || expandedSection == "vehicle",
                     enabled = isConnected,
                     onHelp = { helpDialog = carNameHelp },
                     onToggle = { expandedSection = if (expandedSection == "vehicle") "" else "vehicle" },
@@ -891,6 +1095,109 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
                         }
                     }
                     Spacer(Modifier.height(10.dp))
+                    // Phase 1: FeaturesPackage chips (delimiter = ", ")
+                    Text(
+                        text = "FeaturesPackage",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color(0xFFF3F4F6),
+                    )
+                    val allowedFeatures = listOf("lks-tactile", "ignore-dm", "stock-acc")
+                    val activeFeatures = remember(dev.featuresPackage) {
+                        dev.featuresPackage.split(",")
+                            .map { it.trim().lowercase() }
+                            .filter { it in allowedFeatures }
+                            .toSet()
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        allowedFeatures.forEach { feat ->
+                            val selected = feat in activeFeatures
+                            FilterChip(
+                                selected = selected,
+                                enabled = isConnected,
+                                onClick = {
+                                    val next = activeFeatures.toMutableSet()
+                                    if (selected) next.remove(feat) else next.add(feat)
+                                    val joined = allowedFeatures.filter { it in next }.joinToString(", ")
+                                    repo.saveConfig(mapOf("FeaturesPackage" to joined))
+                                },
+                                label = { Text(feat, style = MaterialTheme.typography.labelSmall, maxLines = 1) },
+                            )
+                        }
+                    }
+
+                    // Phase 2: LongitudinalPersonality selector (capability-gated)
+                    if (dev.supportsLongitudinalPersonality) {
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            text = "Longitudinal Personality",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color(0xFFF3F4F6),
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            listOf(2 to "Relaxed", 1 to "Standard", 0 to "Aggressive").forEach { (valInt, label) ->
+                                val selected = dev.longitudinalPersonality == valInt
+                                if (selected) {
+                                    Button(
+                                        onClick = { repo.saveConfig(mapOf("LongitudinalPersonality" to valInt.toString())) },
+                                        enabled = isConnected,
+                                        modifier = Modifier.weight(1f),
+                                    ) { Text(label, style = MaterialTheme.typography.labelSmall, maxLines = 1) }
+                                } else {
+                                    OutlinedButton(
+                                        onClick = { repo.saveConfig(mapOf("LongitudinalPersonality" to valInt.toString())) },
+                                        enabled = isConnected,
+                                        modifier = Modifier.weight(1f),
+                                    ) { Text(label, style = MaterialTheme.typography.labelSmall, maxLines = 1) }
+                                }
+                            }
+                        }
+                    }
+
+                    // Phase 2: InitialCruiseSpeedKph stepper (capability-gated)
+                    if (dev.supportsInitialCruiseSpeedKph) {
+                        Spacer(Modifier.height(10.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "Initial Cruise Speed: ${dev.initialCruiseSpeedKph} km/h",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color(0xFFF3F4F6),
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                OutlinedButton(
+                                    onClick = {
+                                        val next = (dev.initialCruiseSpeedKph - 5).coerceIn(20, 130)
+                                        repo.saveConfig(mapOf("InitialCruiseSpeedKph" to next.toString()))
+                                    },
+                                    enabled = isConnected && dev.initialCruiseSpeedKph > 20,
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                ) { Text("-5") }
+                                OutlinedButton(
+                                    onClick = {
+                                        val next = (dev.initialCruiseSpeedKph + 5).coerceIn(20, 130)
+                                        repo.saveConfig(mapOf("InitialCruiseSpeedKph" to next.toString()))
+                                    },
+                                    enabled = isConnected && dev.initialCruiseSpeedKph < 130,
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                ) { Text("+5") }
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(10.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -938,13 +1245,15 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
                     }
                 }
             }
+            }
 
             // 4. Wi-Fi & Hotspot
+            if (showWifiSection) {
             item {
                 ExpandableSection(
                     title = "Wi-Fi & Hotspot",
                     subtitle = dev.activeWlanSsid.ifBlank { "Disconnected" },
-                    expanded = expandedSection == "wifi",
+                    expanded = query.isNotEmpty() || expandedSection == "wifi",
                     enabled = isConnected,
                     onHelp = { helpDialog = wifiHotspotHelp },
                     onToggle = { expandedSection = if (expandedSection == "wifi") "" else "wifi" },
@@ -982,13 +1291,15 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
                     }
                 }
             }
+            }
 
             // 5. SSH & GitHub Keys
+            if (showSshSection) {
             item {
                 ExpandableSection(
                     title = "SSH & GitHub Keys",
                     subtitle = "SSH: ${if (dev.toggles["SshEnabled"] == true) "On" else "Off"} • ${dev.githubUsername.ifBlank { "No GitHub user" }}",
-                    expanded = expandedSection == "ssh",
+                    expanded = query.isNotEmpty() || expandedSection == "ssh",
                     enabled = isConnected,
                     onHelp = { helpDialog = githubSshHelp },
                     onToggle = { expandedSection = if (expandedSection == "ssh") "" else "ssh" },
@@ -1034,12 +1345,14 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
                     ) { Text("Save GitHub SSH") }
                 }
             }
+            }
 
             // 6. System & Maintenance
+            if (showSystemSection) {
             item {
                 ExpandableSection(
                     title = "System & Maintenance",
-                    expanded = expandedSection == "system",
+                    expanded = query.isNotEmpty() || expandedSection == "system",
                     enabled = isConnected,
                     onHelp = { helpDialog = systemHelp },
                     onToggle = { expandedSection = if (expandedSection == "system") "" else "system" },
@@ -1049,6 +1362,73 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
                         // recovery path if the phone app died while it owned the nav source
                         OutlinedButton(onClick = { repo.setNavLocationSource("device") }) { Text("Use KA2 GPS") }
                         OutlinedButton(onClick = { repo.remoteSupport() }) { Text("Remote Support") }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { repo.acceptTerms() }, enabled = isConnected) {
+                            Text("Accept Terms / Training")
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    // Phase 1 readouts: lastNavPosition & collapsible navControl debug strip
+                    val pos = dev.lastNavPosition
+                    Text(
+                        text = if (pos != null) {
+                            "KA2 GPS: %.5f, %.5f".format(pos.latitude, pos.longitude) +
+                                (pos.accuracyM?.let { " (±%.0fm)".format(it) }.orEmpty()) +
+                                (pos.bearingDeg?.let { " • %.0f°".format(it) }.orEmpty())
+                        } else {
+                            "KA2 GPS: waiting for fix"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color(0xFF93C5FD),
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    TextButton(
+                        onClick = { navControlExpanded = !navControlExpanded },
+                        contentPadding = PaddingValues(0.dp),
+                    ) {
+                        Text(if (navControlExpanded) "▾ Hide navControl Debug Strip" else "▸ Show navControl Debug Strip")
+                    }
+                    AnimatedVisibility(visible = navControlExpanded) {
+                        val nc = dev.navControl
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(8.dp),
+                            color = Color(0xFF0B1320),
+                        ) {
+                            if (nc == null) {
+                                Text(
+                                    text = "Active during navigation (no navControl frame yet).",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color(0xFF9CA3AF),
+                                    modifier = Modifier.padding(8.dp),
+                                )
+                            } else {
+                                Column(
+                                    modifier = Modifier.padding(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    Text(
+                                        "Torque cmd=${nc.steerTorqueCmd ?: "-"} applied=${nc.steerTorqueApplied ?: "-"} Δ=${nc.steerTorqueDelta ?: "-"}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                    )
+                                    Text(
+                                        "Angle° cmd=${nc.steeringAngleCmdDeg ?: "-"} applied=${nc.steeringAngleAppliedDeg ?: "-"} Δ=${nc.steeringAngleDeltaDeg ?: "-"}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                    )
+                                    Text(
+                                        "Accel cmd=${nc.accelCmdMps2 ?: "-"} target=${nc.accelTargetMps2 ?: "-"} m/s²",
+                                        style = MaterialTheme.typography.labelSmall,
+                                    )
+                                    Text(
+                                        "State=${nc.longControlState.ifBlank { "-" }} • shouldStop=${nc.shouldStop} • overrides=${nc.overrides.ifBlank { "none" }}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color(0xFF93C5FD),
+                                    )
+                                }
+                            }
+                        }
                     }
                     Spacer(Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1074,6 +1454,7 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
                         Text("Support Output: ${dev.supportTunnelOutput}", style = MaterialTheme.typography.bodySmall, color = Color(0xFF93C5FD))
                     }
                 }
+            }
             }
         }
 

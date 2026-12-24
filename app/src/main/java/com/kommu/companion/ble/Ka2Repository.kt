@@ -9,6 +9,34 @@ import kotlinx.coroutines.flow.*
 import java.security.MessageDigest
 import java.util.UUID
 
+data class Ka2EventHistoryItem(
+    val title: String = "",
+    val alertStatus: String = "",
+    val lastSeenAt: String = "",
+)
+
+data class Ka2NavControl(
+    val steerTorqueCmd: Double? = null,
+    val steerTorqueApplied: Double? = null,
+    val steerTorqueDelta: Double? = null,
+    val steeringAngleCmdDeg: Double? = null,
+    val steeringAngleAppliedDeg: Double? = null,
+    val steeringAngleDeltaDeg: Double? = null,
+    val accelCmdMps2: Double? = null,
+    val accelTargetMps2: Double? = null,
+    val longControlState: String = "",
+    val shouldStop: Boolean = false,
+    val overrides: String = "",
+)
+
+data class Ka2GpsPosition(
+    val latitude: Double = 0.0,
+    val longitude: Double = 0.0,
+    val accuracyM: Double? = null,
+    val bearingDeg: Double? = null,
+    val speedMps: Double? = null,
+)
+
 data class Ka2DeviceState(
     val dongleId: String = "",
     val currentVersion: String = "",
@@ -62,6 +90,30 @@ data class Ka2DeviceState(
     val supportsDngaSteerDeltaUp: Boolean = false,
     val supportsUpdaterRemote: Boolean = false,
     val supportsParkedUpdateMode: Boolean = false,
+    // Phase 1 diagnostics
+    val navControl: Ka2NavControl? = null,
+    val lastNavPosition: Ka2GpsPosition? = null,
+    // Phase 2 persistent settings
+    val longitudinalPersonality: Int = 1,
+    val initialCruiseSpeedKph: Int = 40,
+    val disengageOnAccelerator: Boolean = false,
+    val alwaysOnDm: Boolean = false,
+    val alwaysOnDmLock: Boolean = false,
+    val recordAudio: Boolean = false,
+    val showDebugInfo: Boolean = false,
+    val navigationEnabled: Boolean = false,
+    val supportsLongitudinalPersonality: Boolean = false,
+    val supportsInitialCruiseSpeedKph: Boolean = false,
+    val supportsDisengageOnAccelerator: Boolean = false,
+    val supportsAlwaysOnDm: Boolean = false,
+    val supportsAlwaysOnDmLock: Boolean = false,
+    val supportsRecordAudio: Boolean = false,
+    val supportsShowDebugInfo: Boolean = false,
+    val supportsNavigationEnabled: Boolean = false,
+    // Phase 6 Curve Speed Controller
+    val curveSpeedControllerEnabled: Boolean = false,
+    val curveSpeedMaxLatAccel: String = "1.8",
+    val supportsCurveSpeedController: Boolean = false,
 )
 
 data class Ka2NavLane(
@@ -119,6 +171,10 @@ data class Ka2DriveState(
     val alertText1: String = "",
     val alertText2: String = "",
     val alertStatus: String = "",
+    val alertSize: String = "",
+    val personality: String = "",
+    val cameraHeightM: Double? = null,
+    val eventHistory: List<Ka2EventHistoryItem> = emptyList(),
     val leadOne: LeadVehicle? = null,
     val leadTwo: LeadVehicle? = null,
     val path: ModelPolyline = ModelPolyline(),
@@ -241,6 +297,7 @@ class Ka2Repository(val ble: Ka2BleManager) {
     fun resetCalibration() = sendSettings(mapOf("msgType" to "resetCalibration"))
     fun formatSd() = sendSettings(mapOf("msgType" to "formatSD"))
     fun remoteSupport() = sendSettings(mapOf("msgType" to "remoteSupport"))
+    fun acceptTerms() = sendSettings(mapOf("msgType" to "tncAccepted"))
 
     fun updateAction(action: String) = sendSettings(mapOf("msgType" to "update", "action" to action))
     fun enterUpdateMode() = sendSettings(
@@ -613,7 +670,93 @@ class Ka2Repository(val ble: Ka2BleManager) {
             supportsDngaSteerDeltaUp = prev.supportsDngaSteerDeltaUp || m.containsKey("DngaSteerDeltaUp"),
             supportsUpdaterRemote = prev.supportsUpdaterRemote || m.containsKey("UpdaterOriginRepo"),
             supportsParkedUpdateMode = prev.supportsParkedUpdateMode || m.containsKey("updateModeActive") || m.containsKey("canEnterUpdateMode"),
+            navControl = if (m.containsKey("navControl")) parseNavControl(m["navControl"] as? Map<*, *>) else prev.navControl,
+            lastNavPosition = if (m.containsKey("lastNavPosition")) parseGpsPosition(m["lastNavPosition"] as? Map<*, *>) else prev.lastNavPosition,
+            longitudinalPersonality = parseIntParam(m["LongitudinalPersonality"]) ?: prev.longitudinalPersonality,
+            initialCruiseSpeedKph = parseIntParam(m["InitialCruiseSpeedKph"]) ?: prev.initialCruiseSpeedKph,
+            disengageOnAccelerator = parseBoolParam(m["DisengageOnAccelerator"]) ?: prev.disengageOnAccelerator,
+            alwaysOnDm = parseBoolParam(m["AlwaysOnDM"]) ?: prev.alwaysOnDm,
+            alwaysOnDmLock = parseBoolParam(m["AlwaysOnDMLock"]) ?: prev.alwaysOnDmLock,
+            recordAudio = parseBoolParam(m["RecordAudio"]) ?: prev.recordAudio,
+            showDebugInfo = parseBoolParam(m["ShowDebugInfo"]) ?: prev.showDebugInfo,
+            navigationEnabled = parseBoolParam(m["NavigationEnabled"]) ?: prev.navigationEnabled,
+            supportsLongitudinalPersonality = prev.supportsLongitudinalPersonality || m.containsKey("LongitudinalPersonality"),
+            supportsInitialCruiseSpeedKph = prev.supportsInitialCruiseSpeedKph || m.containsKey("InitialCruiseSpeedKph"),
+            supportsDisengageOnAccelerator = prev.supportsDisengageOnAccelerator || m.containsKey("DisengageOnAccelerator"),
+            supportsAlwaysOnDm = prev.supportsAlwaysOnDm || m.containsKey("AlwaysOnDM"),
+            supportsAlwaysOnDmLock = prev.supportsAlwaysOnDmLock || m.containsKey("AlwaysOnDMLock"),
+            supportsRecordAudio = prev.supportsRecordAudio || m.containsKey("RecordAudio"),
+            supportsShowDebugInfo = prev.supportsShowDebugInfo || m.containsKey("ShowDebugInfo"),
+            supportsNavigationEnabled = prev.supportsNavigationEnabled || m.containsKey("NavigationEnabled"),
+            curveSpeedControllerEnabled = parseBoolParam(m["CurveSpeedControllerEnabled"]) ?: prev.curveSpeedControllerEnabled,
+            curveSpeedMaxLatAccel = (m["CurveSpeedMaxLatAccel"] as? String)
+                ?: (m["CurveSpeedMaxLatAccel"] as? Number)?.toString()
+                ?: prev.curveSpeedMaxLatAccel,
+            supportsCurveSpeedController = prev.supportsCurveSpeedController ||
+                m.containsKey("CurveSpeedControllerEnabled") ||
+                m.containsKey("CurveSpeedMaxLatAccel"),
         )
+    }
+
+    private fun parseBoolParam(raw: Any?): Boolean? = when (raw) {
+        is Boolean -> raw
+        is Number -> raw.toInt() != 0
+        is String -> when (raw.trim().lowercase()) {
+            "1", "true", "yes", "on" -> true
+            "0", "false", "no", "off" -> false
+            else -> null
+        }
+        else -> null
+    }
+
+    private fun parseIntParam(raw: Any?): Int? = when (raw) {
+        is Number -> raw.toInt()
+        is String -> raw.trim().toIntOrNull()
+        else -> null
+    }
+
+    private fun parseNavControl(m: Map<*, *>?): Ka2NavControl? {
+        if (m == null || m.isEmpty()) return null
+        return Ka2NavControl(
+            steerTorqueCmd = (m["steerTorqueCmd"] as? Number)?.toDouble(),
+            steerTorqueApplied = (m["steerTorqueApplied"] as? Number)?.toDouble(),
+            steerTorqueDelta = (m["steerTorqueDelta"] as? Number)?.toDouble(),
+            steeringAngleCmdDeg = (m["steeringAngleCmdDeg"] as? Number)?.toDouble(),
+            steeringAngleAppliedDeg = (m["steeringAngleAppliedDeg"] as? Number)?.toDouble(),
+            steeringAngleDeltaDeg = (m["steeringAngleDeltaDeg"] as? Number)?.toDouble(),
+            accelCmdMps2 = (m["accelCmdMps2"] as? Number)?.toDouble(),
+            accelTargetMps2 = (m["accelTargetMps2"] as? Number)?.toDouble(),
+            longControlState = (m["longControlState"] as? String).orEmpty(),
+            shouldStop = (m["shouldStop"] as? Boolean) ?: false,
+            overrides = (m["overrides"] as? String).orEmpty(),
+        )
+    }
+
+    private fun parseGpsPosition(m: Map<*, *>?): Ka2GpsPosition? {
+        if (m == null || m.isEmpty()) return null
+        val lat = (m["latitude"] as? Number)?.toDouble() ?: (m["lat"] as? Number)?.toDouble() ?: return null
+        val lon = (m["longitude"] as? Number)?.toDouble() ?: (m["lon"] as? Number)?.toDouble() ?: return null
+        return Ka2GpsPosition(
+            latitude = lat,
+            longitude = lon,
+            accuracyM = (m["accuracy"] as? Number)?.toDouble() ?: (m["accuracyM"] as? Number)?.toDouble(),
+            bearingDeg = (m["bearing"] as? Number)?.toDouble() ?: (m["bearingDeg"] as? Number)?.toDouble(),
+            speedMps = (m["speed"] as? Number)?.toDouble() ?: (m["speedMps"] as? Number)?.toDouble(),
+        )
+    }
+
+    private fun parseEventHistory(raw: List<*>?): List<Ka2EventHistoryItem> {
+        if (raw == null) return emptyList()
+        return raw.mapNotNull { item ->
+            val ev = item as? Map<*, *> ?: return@mapNotNull null
+            val title = (ev["title"] as? String).orEmpty().trim()
+            if (title.isEmpty()) return@mapNotNull null
+            Ka2EventHistoryItem(
+                title = title,
+                alertStatus = (ev["alertStatus"] as? String).orEmpty(),
+                lastSeenAt = ev["lastSeenAt"]?.toString().orEmpty(),
+            )
+        }
     }
 
     @Suppress("UNCHECKED_CAST")
@@ -642,6 +785,22 @@ class Ka2Repository(val ble: Ka2BleManager) {
         val blinkerMask = (m["bl"] as? Number)?.toInt() ?: 0
         val yawRate = (m["yr"] as? Number)?.toDouble() ?: 0.0
         val roadSlope = (m["pt"] as? Number)?.toDouble() ?: 0.0
+        val prevDrive = _driveState.value
+        val parsedEvents = if (m.containsKey("eventHistory")) {
+            val next = parseEventHistory(m["eventHistory"] as? List<*>)
+            if (next == prevDrive.eventHistory) prevDrive.eventHistory else next
+        } else {
+            prevDrive.eventHistory
+        }
+        val personality = (m["personality"] as? String)
+            ?: when (parseIntParam(m["personality"])) {
+                0 -> "Aggressive"
+                1 -> "Standard"
+                2 -> "Relaxed"
+                else -> prevDrive.personality
+            }
+        val alertSize = (m["alertSize"] as? String).orEmpty()
+        val cameraHeightM = (m["h"] as? Number)?.toDouble() ?: prevDrive.cameraHeightM
         _driveState.value = Ka2DriveState(
             enabled = (m["enabled"] as? Boolean) ?: false,
             state = (m["state"] as? String).orEmpty(),
@@ -659,6 +818,10 @@ class Ka2Repository(val ble: Ka2BleManager) {
             alertText1 = (m["alertText1"] as? String).orEmpty(),
             alertText2 = (m["alertText2"] as? String).orEmpty(),
             alertStatus = (m["alertStatus"] as? String).orEmpty(),
+            alertSize = alertSize,
+            personality = personality,
+            cameraHeightM = cameraHeightM,
+            eventHistory = parsedEvents,
             leadOne = leadOne,
             leadTwo = leadTwo,
             path = path,

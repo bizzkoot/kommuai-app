@@ -35,6 +35,7 @@ import com.kommu.companion.nav.NavCoordinator
 import com.kommu.companion.nav.formatDistance
 import kotlin.math.exp
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DriveHudScreen(
     repo: Ka2Repository,
@@ -47,6 +48,7 @@ fun DriveHudScreen(
     val navState by navCoordinator.uiState.collectAsState()
 
     val smoothedDrive = rememberSmoothedDriveState(rawDrive)
+    var showEventHistory by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -87,6 +89,36 @@ fun DriveHudScreen(
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                 )
+                val personalityLabel = rawDrive.personality.ifBlank {
+                    when (dev.longitudinalPersonality) {
+                        0 -> "Aggressive"
+                        1 -> if (dev.supportsLongitudinalPersonality) "Standard" else ""
+                        2 -> "Relaxed"
+                        else -> ""
+                    }
+                }
+                if (personalityLabel.isNotBlank()) {
+                    val pColor = when (personalityLabel.lowercase()) {
+                        "relaxed" -> Color(0xFF60A5FA)
+                        "aggressive" -> Color(0xFFF59E0B)
+                        else -> Color(0xFF4ADE80)
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = pColor.copy(alpha = 0.16f),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, pColor.copy(alpha = 0.5f)),
+                    ) {
+                        Text(
+                            text = personalityLabel,
+                            color = pColor,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                            maxLines = 1,
+                        )
+                    }
+                }
             }
             Spacer(modifier = Modifier.width(8.dp))
             Surface(
@@ -349,17 +381,33 @@ fun DriveHudScreen(
             }
         }
 
-        // Alerts Card (if active)
+        // Alerts Card (if active) — prominence scaled by alertSize (full / mid / small)
         if (rawDrive.alertText1.isNotBlank() || rawDrive.alertText2.isNotBlank()) {
+            val alertSizeLower = rawDrive.alertSize.lowercase()
+            val alertPadding = when (alertSizeLower) {
+                "full" -> 16.dp
+                "small" -> 7.dp
+                else -> 10.dp
+            }
+            val alertBg = when (alertSizeLower) {
+                "full" -> Color(0xFF7F1D1D)
+                "small" -> Color(0xFF2B1A1A)
+                else -> Color(0xFF3B1D1D)
+            }
+            val alertTitleStyle = when (alertSizeLower) {
+                "full" -> MaterialTheme.typography.titleMedium
+                "small" -> MaterialTheme.typography.labelLarge
+                else -> MaterialTheme.typography.titleSmall
+            }
             Card(
                 modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = Color(0xFF3B1D1D)),
+                colors = CardDefaults.cardColors(containerColor = alertBg),
             ) {
-                Column(modifier = Modifier.padding(10.dp)) {
+                Column(modifier = Modifier.padding(alertPadding)) {
                     if (rawDrive.alertText1.isNotBlank()) {
                         Text(
                             rawDrive.alertText1,
-                            style = MaterialTheme.typography.titleSmall,
+                            style = alertTitleStyle,
                             fontWeight = FontWeight.Bold,
                             color = Color.White,
                         )
@@ -452,6 +500,84 @@ fun DriveHudScreen(
                 leadingIcon = { Icon(Icons.Default.DirectionsCar, contentDescription = null, modifier = Modifier.size(16.dp)) },
                 label = { Text(if (navState.voiceMuted) "TTS Off" else "TTS On") },
             )
+            AssistChip(
+                onClick = { showEventHistory = true },
+                label = {
+                    val count = rawDrive.eventHistory.size
+                    Text(if (count > 0) "Events ($count)" else "Events")
+                },
+            )
+        }
+    }
+
+    if (showEventHistory) {
+        ModalBottomSheet(
+            onDismissRequest = { showEventHistory = false },
+            containerColor = Color(0xFF111827),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = "Recent KA2 Events",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                )
+                if (rawDrive.eventHistory.isEmpty()) {
+                    Text(
+                        text = "No recent NO_ENTRY or disable events reported by KA2.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color(0xFF9CA3AF),
+                        modifier = Modifier.padding(bottom = 16.dp),
+                    )
+                } else {
+                    rawDrive.eventHistory.forEach { ev ->
+                        val statusColor = when {
+                            ev.alertStatus.contains("CRITICAL", ignoreCase = true) ||
+                                ev.alertStatus.contains("IMMEDIATE", ignoreCase = true) -> Color(0xFFFCA5A5)
+                            ev.alertStatus.contains("USER", ignoreCase = true) ||
+                                ev.alertStatus.contains("SOFT", ignoreCase = true) -> Color(0xFFFDE68A)
+                            else -> Color(0xFF93C5FD)
+                        }
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(10.dp),
+                            color = Color(0xFF1F2937),
+                        ) {
+                            Column(modifier = Modifier.padding(10.dp)) {
+                                Text(
+                                    text = ev.title,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color.White,
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Text(
+                                        text = ev.alertStatus.ifBlank { "event" },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = statusColor,
+                                    )
+                                    if (ev.lastSeenAt.isNotBlank()) {
+                                        Text(
+                                            text = ev.lastSeenAt,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = Color(0xFF9CA3AF),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                }
+            }
         }
     }
 }
@@ -488,6 +614,10 @@ private fun rememberSmoothedDriveState(target: Ka2DriveState): Ka2DriveState {
                     alertText1 = t.alertText1,
                     alertText2 = t.alertText2,
                     alertStatus = t.alertStatus,
+                    alertSize = t.alertSize,
+                    personality = t.personality,
+                    cameraHeightM = t.cameraHeightM,
+                    eventHistory = t.eventHistory,
                     leadOne = lerpLead(cur.leadOne, t.leadOne, alphaRoad),
                     leadTwo = lerpLead(cur.leadTwo, t.leadTwo, alphaRoad),
                     path = lerpPolyline(cur.path, t.path, alphaRoad),

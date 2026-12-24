@@ -80,4 +80,49 @@ class SteerLimitAlertTest {
         assertNotNull(warn)
         assertEquals(true, warn!!.urgent)
     }
+
+    @Test
+    fun sensitivityPresetsAdjustSharpCornerThreshold() {
+        // Curvature 0.012 (R ~83 m) at 11.0 m/s (~40 km/h) -> latAccel = 1.452 m/s^2
+        assertNotNull(
+            SteerLimitAlert.warning(11.0, 0.012, 30.0, "c", engaged = true, sensitivity = SteerAlertSensitivity.CONSERVATIVE)
+        )
+        assertNull(
+            SteerLimitAlert.warning(11.0, 0.012, 30.0, "c", engaged = true, sensitivity = SteerAlertSensitivity.STANDARD)
+        )
+        assertNull(
+            SteerLimitAlert.warning(11.0, 0.012, 30.0, "c", engaged = true, sensitivity = SteerAlertSensitivity.RELAXED)
+        )
+        // At 13.0 m/s (~47 km/h) -> latAccel = 2.028 m/s^2 -> exceeds RELAXED (1.9)
+        assertNotNull(
+            SteerLimitAlert.warning(13.0, 0.012, 30.0, "c", engaged = true, sensitivity = SteerAlertSensitivity.RELAXED)
+        )
+    }
+
+    @Test
+    fun highSpeedCeilingRemainsHardCappedForRelaxed() {
+        // Curvature 0.004 (gentle sweeper), 25.0 m/s (90 km/h) -> latAccel = 2.5 m/s^2 > 2.4 ceiling
+        val warn = SteerLimitAlert.warning(
+            25.0, 0.004, 60.0, "h", engaged = true, sensitivity = SteerAlertSensitivity.RELAXED,
+        )
+        assertNotNull(warn)
+    }
+
+    @Test
+    fun parseOsmMaxSpeedHandlesCommonMalaysianFormats() {
+        assertEquals(60, MalaysiaOsmClient.parseOsmMaxSpeedKph("60"))
+        assertEquals(80, MalaysiaOsmClient.parseOsmMaxSpeedKph("80 km/h"))
+        assertEquals(110, MalaysiaOsmClient.parseOsmMaxSpeedKph("110kph"))
+        assertEquals(90, MalaysiaOsmClient.parseOsmMaxSpeedKph("MY:national"))
+        assertEquals(110, MalaysiaOsmClient.parseOsmMaxSpeedKph("MY:motorway"))
+        assertEquals(110, MalaysiaOsmClient.parseOsmMaxSpeedKph("MY:expressway"))
+        assertEquals(60, MalaysiaOsmClient.parseOsmMaxSpeedKph("MY:urban"))
+        assertEquals(90, MalaysiaOsmClient.parseOsmMaxSpeedKph("MY:rural"))
+        assertNull(MalaysiaOsmClient.parseOsmMaxSpeedKph(null))
+        assertNull(MalaysiaOsmClient.parseOsmMaxSpeedKph(""))
+        assertNull(MalaysiaOsmClient.parseOsmMaxSpeedKph("none"))
+        assertNull(MalaysiaOsmClient.parseOsmMaxSpeedKph("signals"))
+        assertNull(MalaysiaOsmClient.parseOsmMaxSpeedKph("999"))
+        assertNull(MalaysiaOsmClient.parseOsmMaxSpeedKph("0"))
+    }
 }
