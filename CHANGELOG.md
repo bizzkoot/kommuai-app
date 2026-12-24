@@ -7,7 +7,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ## [Unreleased]
 
 ### Added
-- **Drive HUD Lane Hug controls:** quick **◀ Left / Center / Right ▶** `DrivePathOffset` buttons directly in the Drive panel (±0.05 m steps, live-applied by KA2 modeld 1.0).
+- **Drive HUD Lane Hug overlay:** curved lane-hug control arc with live steering-demand indicator (±0.05 m `DrivePathOffset` nudges, tap center to reset, live-applied by KA2 modeld 1.0).
+- **Device Settings tooltips:** added `ⓘ` / long-press detail guides for Phase 2 toggles (`DisengageOnAccelerator`, `AlwaysOnDM`, `RecordAudio`, `ShowDebugInfo`, `NavigationEnabled`), `FeaturesPackage`, `LongitudinalPersonality`, `InitialCruiseSpeedKph`, `CornerLookahead`, `DngaSteerDeltaUp`, and `CurveSpeedMaxLatAccel`.
+
+### Fixed
+- **Curve Speed Controller (CSC) toggle now saves:** boolean KA2 settings are sent via `saveToggle` so they write as real BOOL params instead of failing with a string-to-INT/BOOL type mismatch.
 
 ### Changed
 - Hide legacy **Conditional Experimental Mode** controls when the connected firmware does not expose them (e.g. openpilot 1.0 branches with Autospeed).
