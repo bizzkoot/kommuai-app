@@ -621,6 +621,14 @@ private fun rememberSmoothedDriveState(target: Ka2DriveState): Ka2DriveState {
     return smoothed
 }
 
+private const val LANE_LINE_MIN_PROB = 0.15
+
+// model lane-line head falls back to a near-straight prior (~0.01) on sharp/low-marking bends
+internal fun laneLineAlpha(prob: Double): Float {
+    if (prob < LANE_LINE_MIN_PROB) return 0f
+    return prob.coerceIn(0.0, 1.0).toFloat() * 0.9f
+}
+
 private fun lerpDouble(a: Double, b: Double, alpha: Double): Double = a + (b - a) * alpha
 
 private fun lerpLead(cur: LeadVehicle?, target: LeadVehicle?, alpha: Double): LeadVehicle? {
@@ -792,10 +800,12 @@ private fun FilteredRoadCanvas(
                 drawProjectedPolyline(edge, Color(0x99EF4444), 3f, ::project)
             }
 
-            // Lane lines (crisp white weighted by model confidence)
+            // Lane lines (crisp white weighted by model confidence; hide low-confidence priors)
             smoothLanes.forEachIndexed { idx, line ->
-                val prob = drive.laneProbs.getOrElse(idx) { 0.5 }.coerceIn(0.12, 1.0).toFloat()
-                drawProjectedPolyline(line, Color.White.copy(alpha = prob * 0.9f), 4.5f, ::project)
+                val alpha = laneLineAlpha(drive.laneProbs.getOrElse(idx) { 0.5 })
+                if (alpha > 0f) {
+                    drawProjectedPolyline(line, Color.White.copy(alpha = alpha), 4.5f, ::project)
+                }
             }
 
             // Path ribbon (green when engaged, blue when standby)

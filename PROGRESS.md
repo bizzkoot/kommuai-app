@@ -304,3 +304,10 @@
 - **Clear Car Error Codes (DTC):** new parked-only button in Device Settings (`Clear Car Error Codes (DTC)`, confirm dialog) calls `clearDtc()` → KA2 `dtcReset`. KA2 rejects offroad/moving/engaged requests and streams `dtcResetError`; card broadcasts the DNGA `0x7DF` DTC clear frame for 2 s once queued. App parses `dtcResetError` / `supportsDtcReset`.
 - **Verified:** `gradle -p /Users/muhammadfaiz/CustomAPP/kommuai-app testDebugUnitTest assembleDebug --offline` → `BUILD SUCCESSFUL`; APK at `app/build/outputs/apk/debug/app-debug.apk`.
 - **Firmware side:** `op10_pre_release_2_release` `6bf064f94` on KA2 includes the checksum, lead, DTC-reset and updater fixes.
+
+### Session 27 — 2026-12-25 — Drive HUD Low-Confidence Lane Line Fade
+- **Root cause (KA2 `op10_pre_release_2_release` test drive):** on sharp/low-marking bends the 1.0 model's lane-line head returns near-straight fallback geometry with `laneLineProbs ≈ 0.00–0.02` while the e2e path/road edges still corner. The Drive HUD forced every lane line to a minimum `0.12` alpha, so those priors rendered as visible straight lanes next to the cornering blue path. RKNN modeld itself is healthy (20 Hz, 0 dropped frames, ~33 ms exec); same pattern appears in 10.1.2 and 1.0-tinygrad logs.
+- **App (`DriveHudScreen.kt`):** added `laneLineAlpha(prob)` — lane lines below `0.15` probability are now hidden (previously `coerceIn(0.12, 1.0)`); confident lanes still fade with probability at `prob * 0.9`. Blue path ribbon untouched.
+- **Test:** `app/src/test/java/com/kommu/companion/ui/LaneLineAlphaTest.kt` (low-prob hidden, proportional alpha/clamp).
+- **Verified:** `gradle -p /Users/muhammadfaiz/CustomAPP/kommuai-app testDebugUnitTest assembleDebug` → `BUILD SUCCESSFUL`; `LaneLineAlphaTest` 2/2, `SteerLimitAlertTest` 8/8 passed; APK rebuilt at `app/build/outputs/apk/debug/app-debug.apk`.
+- **Firmware:** no change this session — Option B stays (brand-based `steerSaturationThreshold` fallback already deployed); Option A capnp schema restore deferred (needs on-device scons/capnp rebuild on KA2's 3.6 GiB RAM / limited `/data`).

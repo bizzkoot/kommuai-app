@@ -12,6 +12,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - **Device Settings tooltips:** added `ⓘ` / long-press detail guides for Phase 2 toggles (`DisengageOnAccelerator`, `AlwaysOnDM`, `RecordAudio`, `ShowDebugInfo`, `NavigationEnabled`), `FeaturesPackage`, `LongitudinalPersonality`, `InitialCruiseSpeedKph`, `CornerLookahead`, `DngaSteerDeltaUp`, and `CurveSpeedMaxLatAccel`.
 
 ### Fixed
+- **Drive HUD straight lane lines on bends:** lane lines with model probability below 0.15 are now hidden instead of drawn at a minimum 12% alpha, so the lane-line head's near-straight fallback on sharp/low-marking turns no longer contradicts the cornering blue path.
 - **Drive HUD lead vehicle missing on openpilot 1.0 firmware:** KA2 now reads `radarState.leadOne/leadTwo` from the renamed `present` field (`status` on older firmware), so cars in front appear again.
 - **Curve Speed Controller (CSC) toggle now saves:** boolean KA2 settings are sent via `saveToggle` so they write as real BOOL params instead of failing with a string-to-INT/BOOL type mismatch.
 
