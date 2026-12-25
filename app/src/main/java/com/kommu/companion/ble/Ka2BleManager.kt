@@ -1,15 +1,21 @@
 package com.kommu.companion.ble
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.bluetooth.*
 import android.bluetooth.le.ScanCallback
 import android.bluetooth.le.ScanFilter
 import android.bluetooth.le.ScanResult
 import android.bluetooth.le.ScanSettings
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.ParcelUuid
 import android.util.Log
+import androidx.core.content.ContextCompat
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import java.util.UUID
@@ -19,6 +25,11 @@ data class ScannedKa2Device(
     val name: String,
     val address: String,
     val rssi: Int,
+)
+
+data class SavedKa2Device(
+    val name: String,
+    val address: String,
 )
 
 enum class BleConnectionStatus {
@@ -64,6 +75,9 @@ class Ka2BleManager(private val context: Context) {
     private val _lastError = MutableStateFlow<String?>(null)
     val lastError: StateFlow<String?> = _lastError.asStateFlow()
 
+    private val _savedDevice = MutableStateFlow<SavedKa2Device?>(null)
+    val savedDevice: StateFlow<SavedKa2Device?> = _savedDevice.asStateFlow()
+
     private var gatt: BluetoothGatt? = null
     private var rxChar: BluetoothGattCharacteristic? = null
     private var txChar: BluetoothGattCharacteristic? = null
@@ -76,6 +90,39 @@ class Ka2BleManager(private val context: Context) {
     private var reconnectJob: Job? = null
     private val scannedMap = LinkedHashMap<String, ScannedKa2Device>()
     private var scanTimeoutJob: Job? = null
+    private var autoConnectFallbackJob: Job? = null
+    @Volatile
+    private var autoConnectPending = false
+    private var autoAttempts = 0
+    private var pendingDeviceName: String? = null
+
+    // Bluetooth was off at launch (or turned off mid-session); reconnect as soon as it comes back.
+    private val btStateReceiver = object : BroadcastReceiver() {
+        override fun onReceive(ctx: Context?, intent: Intent?) {
+            if (intent?.action != BluetoothAdapter.ACTION_STATE_CHANGED) return
+            when (intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR)) {
+                BluetoothAdapter.STATE_ON -> {
+                    Log.i("KommuBLE", "Bluetooth turned on; auto-connecting saved KA2")
+                    autoAttempts = 0
+                    autoConnectLastDevice()
+                }
+                BluetoothAdapter.STATE_TURNING_OFF, BluetoothAdapter.STATE_OFF -> {
+                    Log.i("KommuBLE", "Bluetooth off; dropping connection")
+                    reconnectJob?.cancel()
+                    autoConnectFallbackJob?.cancel()
+                    autoConnectPending = false
+                    stopScan()
+                    disconnectInternal(isManual = false)
+                }
+            }
+        }
+    }
+
+    init {
+        loadSavedDevice()
+        val filter = IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED)
+        ContextCompat.registerReceiver(context, btStateReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+    }
 
     private val scanCallback = object : ScanCallback() {
         override fun onScanResult(callbackType: Int, result: ScanResult) {
@@ -86,6 +133,16 @@ class Ka2BleManager(private val context: Context) {
                 scannedMap[device.address] = entry
                 _scannedDevices.value = scannedMap.values.sortedByDescending { it.rssi }
             }
+            // Scan is the fallback discovery path: connect automatically when the saved KA2 shows up.
+            val saved = _savedDevice.value
+            if (autoConnectPending && saved != null &&
+                (device.address == saved.address || (name.isNotBlank() && name == saved.name))
+            ) {
+                Log.i("KommuBLE", "Found saved KA2 ${device.address} during scan; connecting")
+                autoConnectPending = false
+                pendingDeviceName = name
+                connectInternal(device.address)
+            }
         }
 
         override fun onScanFailed(errorCode: Int) {
@@ -94,13 +151,18 @@ class Ka2BleManager(private val context: Context) {
         }
     }
 
-    fun startScan() {
+    fun startScan(fromAuto: Boolean = false) {
         val btAdapter = adapter
         if (btAdapter == null || !btAdapter.isEnabled) {
             _lastError.value = "Bluetooth is turned off"
             return
         }
         stopScan()
+        manualDisconnect = false
+        if (!fromAuto) {
+            autoAttempts = 0
+            autoConnectPending = _savedDevice.value != null
+        }
         synchronized(scannedMap) {
             scannedMap.clear()
             _scannedDevices.value = emptyList()
@@ -118,7 +180,17 @@ class Ka2BleManager(private val context: Context) {
         btAdapter.bluetoothLeScanner?.startScan(listOf(filter), settings, scanCallback)
         scanTimeoutJob = scope.launch {
             delay(12_000)
+            scanTimeoutJob = null
+            val stillPending = autoConnectPending
             stopScan()
+            if (stillPending && !manualDisconnect) {
+                autoConnectPending = false
+                if (autoAttempts < MAX_AUTO_ATTEMPTS) {
+                    scheduleAutoReconnect()
+                } else {
+                    _lastError.value = "Saved KA2 not found. Make sure it is powered on, then tap Connect."
+                }
+            }
         }
     }
 
@@ -135,6 +207,14 @@ class Ka2BleManager(private val context: Context) {
     }
 
     fun connect(address: String) {
+        autoAttempts = 0
+        autoConnectPending = false
+        autoConnectFallbackJob?.cancel()
+        pendingDeviceName = null
+        connectInternal(address)
+    }
+
+    private fun connectInternal(address: String) {
         stopScan()
         manualDisconnect = false
         reconnectJob?.cancel()
@@ -146,20 +226,61 @@ class Ka2BleManager(private val context: Context) {
         _lastError.value = null
         _status.value = BleConnectionStatus.CONNECTING
         _connectedDeviceName.value = device.name ?: address
+        if (pendingDeviceName == null) pendingDeviceName = _connectedDeviceName.value
         gatt = device.connectGatt(context, false, gattCallback, BluetoothDevice.TRANSPORT_LE)
     }
 
     fun autoConnectLastDevice() {
+        if (!hasBlePermission()) return
         if (_status.value != BleConnectionStatus.DISCONNECTED) return
         val btAdapter = adapter ?: return
         if (!btAdapter.isEnabled) return
-        val lastAddr = prefs.getString("last_ka2_address", null) ?: return
-        Log.i("KommuBLE", "Auto-connecting to saved KA2: $lastAddr")
-        connect(lastAddr)
+        val saved = _savedDevice.value ?: return
+        if (autoAttempts >= MAX_AUTO_ATTEMPTS) {
+            autoConnectPending = false
+            _lastError.value = "Could not reach ${saved.name}. Turn it on, then tap Connect or Scan KA2."
+            return
+        }
+        autoAttempts++
+        autoConnectPending = true
+        Log.i("KommuBLE", "Auto-connecting to saved KA2: ${saved.address} (attempt $autoAttempts)")
+        connectInternal(saved.address)
+        // Direct GATT connect can stall on a stale address; fall back to discovering it by scan.
+        autoConnectFallbackJob?.cancel()
+        autoConnectFallbackJob = scope.launch {
+            delay(8_000)
+            if (autoConnectPending && _status.value != BleConnectionStatus.CONNECTED) {
+                Log.i("KommuBLE", "Direct connect stalled; scanning for saved KA2")
+                reconnectJob?.cancel()
+                disconnectInternal(isManual = false)
+                startScan(fromAuto = true)
+            }
+        }
     }
 
     fun disconnect() {
+        autoConnectPending = false
+        autoAttempts = 0
+        autoConnectFallbackJob?.cancel()
         disconnectInternal(isManual = true)
+    }
+
+    private fun hasBlePermission(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return true
+        return ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) ==
+            PackageManager.PERMISSION_GRANTED &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_SCAN) ==
+            PackageManager.PERMISSION_GRANTED
+    }
+
+    private fun loadSavedDevice() {
+        val addr = prefs.getString("last_ka2_address", null) ?: return
+        val name = prefs.getString("last_ka2_name", null) ?: addr
+        _savedDevice.value = SavedKa2Device(name = name, address = addr)
+    }
+
+    companion object {
+        private const val MAX_AUTO_ATTEMPTS = 3
     }
 
     private fun disconnectInternal(isManual: Boolean) {
@@ -186,22 +307,15 @@ class Ka2BleManager(private val context: Context) {
 
     private fun scheduleAutoReconnect() {
         if (manualDisconnect) return
-        val lastAddr = prefs.getString("last_ka2_address", null) ?: return
+        if (_savedDevice.value == null) return
         if (reconnectJob?.isActive == true) return
         reconnectJob = scope.launch {
-            while (isActive && !manualDisconnect && _status.value == BleConnectionStatus.DISCONNECTED) {
+            while (isActive && !manualDisconnect && _status.value == BleConnectionStatus.DISCONNECTED &&
+                autoAttempts < MAX_AUTO_ATTEMPTS
+            ) {
                 delay(5_000)
                 if (!manualDisconnect && _status.value == BleConnectionStatus.DISCONNECTED) {
-                    val btAdapter = adapter
-                    if (btAdapter != null && btAdapter.isEnabled) {
-                        Log.i("KommuBLE", "Auto-reconnecting to KA2 ($lastAddr)...")
-                        withContext(Dispatchers.Main) {
-                            _status.value = BleConnectionStatus.CONNECTING
-                            val device = btAdapter.getRemoteDevice(lastAddr)
-                            _connectedDeviceName.value = device.name ?: lastAddr
-                            gatt = device.connectGatt(context, false, gattCallback, BluetoothDevice.TRANSPORT_LE)
-                        }
-                    }
+                    autoConnectLastDevice()
                 }
             }
         }
@@ -248,6 +362,7 @@ class Ka2BleManager(private val context: Context) {
         override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
             if (newState == BluetoothProfile.STATE_CONNECTED) {
                 reconnectJob?.cancel()
+                autoConnectFallbackJob?.cancel()
                 gatt.requestMtu(512)
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                 disconnectInternal(isManual = false)
@@ -298,7 +413,15 @@ class Ka2BleManager(private val context: Context) {
         override fun onDescriptorWrite(gatt: BluetoothGatt, descriptor: BluetoothGattDescriptor, status: Int) {
             if (status == BluetoothGatt.GATT_SUCCESS) {
                 Log.i("KommuBLE", "Connected & notifications enabled on ${gatt.device.address}")
-                prefs.edit().putString("last_ka2_address", gatt.device.address).apply()
+                val name = pendingDeviceName ?: _connectedDeviceName.value ?: gatt.device.address
+                prefs.edit()
+                    .putString("last_ka2_address", gatt.device.address)
+                    .putString("last_ka2_name", name)
+                    .apply()
+                _savedDevice.value = SavedKa2Device(name = name, address = gatt.device.address)
+                autoConnectPending = false
+                autoAttempts = 0
+                autoConnectFallbackJob?.cancel()
                 _status.value = BleConnectionStatus.CONNECTED
             } else {
                 Log.e("KommuBLE", "Failed to enable notifications ($status)")
