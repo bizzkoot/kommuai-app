@@ -81,6 +81,7 @@ data class Ka2DeviceState(
     val canEnterUpdateMode: Boolean = false,
     val standstill: Boolean = false,
     val updateModeError: String = "",
+    val dtcResetError: String = "",
     val featuresPackage: String = "",
     val supportTunnelOutput: String = "",
     val supportsCemModelStop: Boolean = false,
@@ -90,6 +91,7 @@ data class Ka2DeviceState(
     val supportsDngaSteerDeltaUp: Boolean = false,
     val supportsUpdaterRemote: Boolean = false,
     val supportsParkedUpdateMode: Boolean = false,
+    val supportsDtcReset: Boolean = false,
     // Phase 1 diagnostics
     val navControl: Ka2NavControl? = null,
     val lastNavPosition: Ka2GpsPosition? = null,
@@ -295,6 +297,7 @@ class Ka2Repository(val ble: Ka2BleManager) {
 
     fun reboot() = sendSettings(mapOf("msgType" to "reboot"))
     fun resetCalibration() = sendSettings(mapOf("msgType" to "resetCalibration"))
+    fun clearDtc() = sendSettings(mapOf("msgType" to "dtcReset"))
     fun formatSd() = sendSettings(mapOf("msgType" to "formatSD"))
     fun remoteSupport() = sendSettings(mapOf("msgType" to "remoteSupport"))
     fun acceptTerms() = sendSettings(mapOf("msgType" to "tncAccepted"))
@@ -661,6 +664,7 @@ class Ka2Repository(val ble: Ka2BleManager) {
             canEnterUpdateMode = (m["canEnterUpdateMode"] as? Boolean) ?: prev.canEnterUpdateMode,
             standstill = (m["standstill"] as? Boolean) ?: prev.standstill,
             updateModeError = (m["updateModeError"] as? String) ?: prev.updateModeError,
+            dtcResetError = (m["dtcResetError"] as? String) ?: prev.dtcResetError,
             featuresPackage = (m["FeaturesPackage"] as? String) ?: prev.featuresPackage,
             supportTunnelOutput = (m["supportTunnelOutput"] as? String) ?: prev.supportTunnelOutput,
             supportsCemModelStop = prev.supportsCemModelStop || m.containsKey("CemModelStop"),
@@ -670,6 +674,7 @@ class Ka2Repository(val ble: Ka2BleManager) {
             supportsDngaSteerDeltaUp = prev.supportsDngaSteerDeltaUp || m.containsKey("DngaSteerDeltaUp"),
             supportsUpdaterRemote = prev.supportsUpdaterRemote || m.containsKey("UpdaterOriginRepo"),
             supportsParkedUpdateMode = prev.supportsParkedUpdateMode || m.containsKey("updateModeActive") || m.containsKey("canEnterUpdateMode"),
+            supportsDtcReset = prev.supportsDtcReset || m.containsKey("dtcResetSupported"),
             navControl = if (m.containsKey("navControl")) parseNavControl(m["navControl"] as? Map<*, *>) else prev.navControl,
             lastNavPosition = if (m.containsKey("lastNavPosition")) parseGpsPosition(m["lastNavPosition"] as? Map<*, *>) else prev.lastNavPosition,
             longitudinalPersonality = parseIntParam(m["LongitudinalPersonality"]) ?: prev.longitudinalPersonality,

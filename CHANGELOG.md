@@ -7,10 +7,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ## [Unreleased]
 
 ### Added
+- **Clear Car Error Codes (DTC):** parked-only Device Settings button (with confirmation) that asks KA2 to broadcast the DNGA DTC clear frame; disabled with a hint when ignition is off or the car is moving, and surfaces KA2 errors.
 - **Drive HUD Lane Hug overlay:** curved lane-hug control arc with live steering-demand indicator (±0.05 m `DrivePathOffset` nudges, tap center to reset, live-applied by KA2 modeld 1.0).
 - **Device Settings tooltips:** added `ⓘ` / long-press detail guides for Phase 2 toggles (`DisengageOnAccelerator`, `AlwaysOnDM`, `RecordAudio`, `ShowDebugInfo`, `NavigationEnabled`), `FeaturesPackage`, `LongitudinalPersonality`, `InitialCruiseSpeedKph`, `CornerLookahead`, `DngaSteerDeltaUp`, and `CurveSpeedMaxLatAccel`.
 
 ### Fixed
+- **Drive HUD lead vehicle missing on openpilot 1.0 firmware:** KA2 now reads `radarState.leadOne/leadTwo` from the renamed `present` field (`status` on older firmware), so cars in front appear again.
 - **Curve Speed Controller (CSC) toggle now saves:** boolean KA2 settings are sent via `saveToggle` so they write as real BOOL params instead of failing with a string-to-INT/BOOL type mismatch.
 
 ### Changed

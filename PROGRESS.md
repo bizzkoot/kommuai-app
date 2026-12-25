@@ -298,3 +298,9 @@
   - Phase 3B/3C (`SteerLimitAlert.kt`, `MalaysiaOsmClient.kt`, `NavCoordinator.kt`, `SteerLimitAlertTest.kt`): `SteerAlertSensitivity` presets (`1.2` / `1.5` / `1.9 m/s²`, hard cap `2.4 m/s²`), `parseOsmMaxSpeedKph`, non-blocking 4s Overpass `fetchSpeedLimitKph`, unit tests.
   - Phase 4 & 5 (`ui/VideoReplayScreen.kt`, `auto/KommuCarAppService.kt`, `auto/KommuCarSession.kt`, `auto/KommuNavScreen.kt`, `res/xml/automotive_app_desc.xml`): Media3 ExoPlayer UI Replay with `±1 s` sync nudge + StarPort-lite Android Auto `CarAppService` (`NavigationTemplate`). Wired `media3` + `androidx.car.app` in `app/build.gradle.kts` and `AndroidManifest.xml`.
 - **Verified:** `gradle -p /Users/muhammadfaiz/CustomAPP/kommuai-app testDebugUnitTest assembleDebug` → `BUILD SUCCESSFUL in 21s` (41 tasks, 0 errors).
+
+### Session 26 — 2026-12-25 — DNGA DTC Reset Button + openpilot 1.0 Lead Fix
+- **Lead car display fixed:** openpilot 1.0 renamed `radarState.LeadData.status` to `present`; KA2 appbridged was reading `status` and silently failing, so the Drive HUD never showed a lead vehicle. `extract_lead` now reads `present` (fallback `status`).
+- **Clear Car Error Codes (DTC):** new parked-only button in Device Settings (`Clear Car Error Codes (DTC)`, confirm dialog) calls `clearDtc()` → KA2 `dtcReset`. KA2 rejects offroad/moving/engaged requests and streams `dtcResetError`; card broadcasts the DNGA `0x7DF` DTC clear frame for 2 s once queued. App parses `dtcResetError` / `supportsDtcReset`.
+- **Verified:** `gradle -p /Users/muhammadfaiz/CustomAPP/kommuai-app testDebugUnitTest assembleDebug --offline` → `BUILD SUCCESSFUL`; APK at `app/build/outputs/apk/debug/app-debug.apk`.
+- **Firmware side:** `op10_pre_release_2_release` `6bf064f94` on KA2 includes the checksum, lead, DTC-reset and updater fixes.

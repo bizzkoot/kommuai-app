@@ -1602,6 +1602,23 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
                             }
                         }, enabled = isConnected) { Text("Reboot") }
                     }
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = {
+                            confirmAction = "Clear engine / ADAS error codes (DTC)?" to { repo.clearDtc() }
+                        },
+                        enabled = isConnected && !dev.isOffroad && dev.standstill,
+                    ) { Text("Clear Car Error Codes (DTC)") }
+                    if (dev.isOffroad || !dev.standstill) {
+                        Text(
+                            "Turn on the vehicle ignition and keep it parked to clear error codes.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color(0xFFFCA5A5),
+                        )
+                    }
+                    if (dev.dtcResetError.isNotBlank()) {
+                        Text(dev.dtcResetError, color = Color(0xFFFCA5A5), style = MaterialTheme.typography.bodySmall)
+                    }
                     if (dev.supportTunnelOutput.isNotBlank()) {
                         Spacer(Modifier.height(8.dp))
                         Text("Support Output: ${dev.supportTunnelOutput}", style = MaterialTheme.typography.bodySmall, color = Color(0xFF93C5FD))
