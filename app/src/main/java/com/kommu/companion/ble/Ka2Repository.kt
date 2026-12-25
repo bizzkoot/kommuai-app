@@ -116,6 +116,19 @@ data class Ka2DeviceState(
     val curveSpeedControllerEnabled: Boolean = false,
     val curveSpeedMaxLatAccel: String = "1.8",
     val supportsCurveSpeedController: Boolean = false,
+    // KA2 fork store: driver alerts + OSM speed limit / stop signs
+    val greenLightAlert: Boolean = true,
+    val leadDepartingAlert: Boolean = true,
+    val sharpCurveAlert: Boolean = true,
+    val speedLimitControllerEnabled: Boolean = true,
+    val speedLimitOffsetKph: Int = 0,
+    val stopSignStopsEnabled: Boolean = true,
+    val supportsGreenLightAlert: Boolean = false,
+    val supportsLeadDepartingAlert: Boolean = false,
+    val supportsSharpCurveAlert: Boolean = false,
+    val supportsSpeedLimitController: Boolean = false,
+    val supportsSpeedLimitOffset: Boolean = false,
+    val supportsStopSignStops: Boolean = false,
     // KA2 onboarding state (null = firmware does not report it)
     val termsAccepted: Boolean? = null,
     val trainingCompleted: Boolean? = null,
@@ -703,6 +716,18 @@ class Ka2Repository(val ble: Ka2BleManager) {
             supportsCurveSpeedController = prev.supportsCurveSpeedController ||
                 m.containsKey("CurveSpeedControllerEnabled") ||
                 m.containsKey("CurveSpeedMaxLatAccel"),
+            greenLightAlert = parseBoolParam(m["GreenLightAlert"]) ?: prev.greenLightAlert,
+            leadDepartingAlert = parseBoolParam(m["LeadDepartingAlert"]) ?: prev.leadDepartingAlert,
+            sharpCurveAlert = parseBoolParam(m["SharpCurveAlert"]) ?: prev.sharpCurveAlert,
+            speedLimitControllerEnabled = parseBoolParam(m["SpeedLimitControllerEnabled"]) ?: prev.speedLimitControllerEnabled,
+            speedLimitOffsetKph = parseIntParam(m["SpeedLimitOffsetKph"]) ?: prev.speedLimitOffsetKph,
+            stopSignStopsEnabled = parseBoolParam(m["StopSignStopsEnabled"]) ?: prev.stopSignStopsEnabled,
+            supportsGreenLightAlert = prev.supportsGreenLightAlert || m.containsKey("GreenLightAlert"),
+            supportsLeadDepartingAlert = prev.supportsLeadDepartingAlert || m.containsKey("LeadDepartingAlert"),
+            supportsSharpCurveAlert = prev.supportsSharpCurveAlert || m.containsKey("SharpCurveAlert"),
+            supportsSpeedLimitController = prev.supportsSpeedLimitController || m.containsKey("SpeedLimitControllerEnabled"),
+            supportsSpeedLimitOffset = prev.supportsSpeedLimitOffset || m.containsKey("SpeedLimitOffsetKph"),
+            supportsStopSignStops = prev.supportsStopSignStops || m.containsKey("StopSignStopsEnabled"),
             termsAccepted = parseBoolParam(m["TermsAccepted"]) ?: prev.termsAccepted,
             trainingCompleted = parseBoolParam(m["TrainingCompleted"]) ?: prev.trainingCompleted,
         )

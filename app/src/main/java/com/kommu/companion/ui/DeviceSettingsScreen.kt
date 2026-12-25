@@ -39,6 +39,14 @@ private data class OptionHelp(
     val afterOn: String,
 )
 
+private data class ForkToggleOption(
+    val key: String,
+    val label: String,
+    val checked: Boolean,
+    val supported: Boolean,
+    val help: OptionHelp,
+)
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun DeviceSettingsScreen(repo: Ka2Repository) {
@@ -728,6 +736,147 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
                                     technical = "Target lateral acceleration (m/s²) used to compute safe corner speed (v = sqrt(a_lat / curvature)). Values outside 1.2-2.5 are clamped by KA2.",
                                     beforeOff = "1.4 Conservative: slows earlier, most comfortable for passengers.",
                                     afterOn = "1.8 Balanced (default) / 2.2 Dynamic: corners taken faster, less slowdown.",
+                                )) { helpDialog = it }
+                            }
+                        }
+                        HorizontalDivider(color = Color(0xFF262C3A))
+                    }
+
+                    // KA2 alerts + OSM speed limit / stop signs (fork JSON settings store, written via saveConfig)
+                    val forkToggles = listOf(
+                        ForkToggleOption(
+                            key = "GreenLightAlert",
+                            label = "Green Light Chime",
+                            checked = dev.greenLightAlert,
+                            supported = dev.supportsGreenLightAlert,
+                            help = OptionHelp(
+                                key = "GreenLightAlert",
+                                title = "Green Light Chime",
+                                technical = "Chimes when the driving model's stop prediction clears while you are still stopped (longitudinalPlan.shouldStop flips to false). Uses the 1.0 model's end-to-end stop output - there is no separate traffic-light model head.",
+                                beforeOff = "OFF: Silent when the light turns green; you watch the signal yourself.",
+                                afterOn = "ON: Short chime when the model decides it can move off (4 s cooldown, stays quiet if you are already on the gas).",
+                            ),
+                        ),
+                        ForkToggleOption(
+                            key = "LeadDepartingAlert",
+                            label = "Lead Departing Chime",
+                            checked = dev.leadDepartingAlert,
+                            supported = dev.supportsLeadDepartingAlert,
+                            help = OptionHelp(
+                                key = "LeadDepartingAlert",
+                                title = "Lead Departing Chime",
+                                technical = "Chimes when the tracked lead car starts moving while you are stopped behind it, read from the model's own lead track (modelV2.leadsV3) - works without radar.",
+                                beforeOff = "OFF: No chime when the car in front pulls away from a stop.",
+                                afterOn = "ON: Chime when the stopped lead car drives off; the lead cue wins over the green-light chime.",
+                            ),
+                        ),
+                        ForkToggleOption(
+                            key = "SharpCurveAlert",
+                            label = "Sharp Curve Alert",
+                            checked = dev.sharpCurveAlert,
+                            supported = dev.supportsSharpCurveAlert,
+                            help = OptionHelp(
+                                key = "SharpCurveAlert",
+                                title = "Sharp Curve Alert",
+                                technical = "Chimes when the active route has a bend tighter than 60 m radius within 70 m and your speed is more than 2 m/s above its safe speed. Curvature is computed from the route line itself, not map data.",
+                                beforeOff = "OFF: No curve warning (the gentle cruise-speed ceiling still applies when Nav Longitudinal is on).",
+                                afterOn = "ON: Chime + 'Sharp Curve Ahead' before a sharp bend (8 s cooldown).",
+                            ),
+                        ),
+                        ForkToggleOption(
+                            key = "SpeedLimitControllerEnabled",
+                            label = "Speed Limit Controller (OSM)",
+                            checked = dev.speedLimitControllerEnabled,
+                            supported = dev.supportsSpeedLimitController,
+                            help = OptionHelp(
+                                key = "SpeedLimitControllerEnabled",
+                                title = "Speed Limit Controller (OSM)",
+                                technical = "Caps cruise to the OSM posted speed limit of the road you are on, matched from a local offline Malaysia OSM index (117k maxspeed ways, 18 m radius, heading-filtered). Your cruise SET stays the ceiling - the controller can only reduce it.",
+                                beforeOff = "OFF: Cruise/autospeed ignores posted limits.",
+                                afterOn = "ON: Cruise is capped at the posted limit + your offset (needs KA2 GPS; no mobile data used).",
+                            ),
+                        ),
+                        ForkToggleOption(
+                            key = "StopSignStopsEnabled",
+                            label = "Stop Sign Stops (OSM)",
+                            checked = dev.stopSignStopsEnabled,
+                            supported = dev.supportsStopSignStops,
+                            help = OptionHelp(
+                                key = "StopSignStopsEnabled",
+                                title = "Stop Sign Stops (OSM)",
+                                technical = "Brakes to a stop at an OSM stop-sign node that lies on your active route (within 15 m of the route line), holds until you press the gas, then re-arms once the sign is behind you. Max decel 2.5 m/s2, stops about 2 m before the node. Only 1,000 stop nodes exist in Malaysia, 211 in Klang Valley.",
+                                beforeOff = "OFF: No map-based stop-sign braking.",
+                                afterOn = "ON: KA2 slows and holds at mapped stop signs on your route; gas releases it.",
+                            ),
+                        ),
+                    )
+                    forkToggles.filter { opt ->
+                        opt.supported && (query.isEmpty() || matches(opt.label) || matches(opt.key) ||
+                            matches(opt.help.technical))
+                    }.forEach { opt ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .combinedClickable(
+                                    onClick = {},
+                                    onLongClick = { helpDialog = opt.help },
+                                )
+                                .padding(vertical = 4.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(opt.label, modifier = Modifier.weight(1f, fill = false))
+                                HelpIconButton(opt.help) { helpDialog = it }
+                            }
+                            Switch(
+                                checked = opt.checked,
+                                enabled = isConnected,
+                                onCheckedChange = { repo.saveConfig(mapOf(opt.key to if (it) "1" else "0")) },
+                            )
+                        }
+                        if (opt.key == "SpeedLimitControllerEnabled" && opt.checked && dev.supportsSpeedLimitOffset) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                listOf(-5 to "-5", 0 to "0", 5 to "+5", 10 to "+10").forEach { (offset, label) ->
+                                    val selected = dev.speedLimitOffsetKph == offset
+                                    val onClick = {
+                                        repo.saveConfig(mapOf("SpeedLimitOffsetKph" to offset.toString()))
+                                    }
+                                    if (selected) {
+                                        Button(
+                                            onClick = onClick,
+                                            enabled = isConnected,
+                                            modifier = Modifier.weight(1f),
+                                        ) { Text(label, style = MaterialTheme.typography.labelSmall, maxLines = 1) }
+                                    } else {
+                                        OutlinedButton(
+                                            onClick = onClick,
+                                            enabled = isConnected,
+                                            modifier = Modifier.weight(1f),
+                                        ) { Text(label, style = MaterialTheme.typography.labelSmall, maxLines = 1) }
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.height(4.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = "Speed-limit offset in km/h (currently ${if (dev.speedLimitOffsetKph > 0) "+${dev.speedLimitOffsetKph}" else dev.speedLimitOffsetKph.toString()}).",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color(0xFF9CA3AF),
+                                    modifier = Modifier.weight(1f),
+                                )
+                                HelpIconButton(OptionHelp(
+                                    key = "SpeedLimitOffsetKph",
+                                    title = "Speed Limit Offset",
+                                    technical = "Added to the OSM posted limit before capping cruise (limit + offset). KA2 clamps the value to -15..+15 km/h. The ceiling never exceeds your own cruise SET.",
+                                    beforeOff = "-5 km/h: drives slightly below the posted limit.",
+                                    afterOn = "0 = follow the posted limit; +5 / +10 = allow the usual small over-limit margin.",
                                 )) { helpDialog = it }
                             }
                         }
