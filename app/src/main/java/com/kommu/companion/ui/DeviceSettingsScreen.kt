@@ -1,6 +1,7 @@
 package com.kommu.companion.ui
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -10,6 +11,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Info
@@ -41,6 +43,7 @@ private data class OptionHelp(
 @Composable
 fun DeviceSettingsScreen(repo: Ka2Repository) {
     val bleStatus by repo.ble.status.collectAsState()
+    val savedDevice by repo.ble.savedDevice.collectAsState()
     val scanned by repo.ble.scannedDevices.collectAsState()
     val bleError by repo.ble.lastError.collectAsState()
     val dev by repo.deviceState.collectAsState()
@@ -67,6 +70,13 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
     var showRebootDialog by remember { mutableStateOf(false) }
     var rebootSawDisconnect by remember { mutableStateOf(false) }
     var helpDialog by remember { mutableStateOf<OptionHelp?>(null) }
+    var termsConfirm by remember { mutableStateOf(false) }
+    var termsSent by remember { mutableStateOf(false) }
+
+    // Clear the "sent" note once KA2 reports both onboarding steps as done.
+    LaunchedEffect(dev.termsAccepted, dev.trainingCompleted) {
+        if (dev.termsAccepted == true && dev.trainingCompleted == true) termsSent = false
+    }
 
     val isConnected = bleStatus == BleConnectionStatus.CONNECTED
 
@@ -207,7 +217,7 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
     val systemHelp = OptionHelp(
         key = "System Maintenance",
         title = "System & Maintenance Actions",
-        technical = "Use Phone GPS sets NavLocationSource='phone'. Reset Calib clears LiveParameters/CalibrationParams. Format SD formats /data/media.",
+        technical = "Use Phone GPS sets NavLocationSource='phone'. Reset Calib clears LiveParameters/CalibrationParams. Format SD formats /data/media. Accept Terms / Training marks KA2's onboarding (Terms & Conditions + driver-monitoring Training Guide) as complete.",
         beforeOff = "Normal: KA2 keeps existing calibration, dashcam videos, and default GPS.",
         afterOn = "Reset Calib requires a short straight drive to recalibrate; Format SD permanently erases driving clips.",
     )
@@ -228,6 +238,49 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Status: $bleStatus", fontWeight = FontWeight.SemiBold)
                     bleError?.let { Text(it, color = Color(0xFFFCA5A5)) }
+                    savedDevice?.let { saved ->
+                        if (bleStatus != BleConnectionStatus.CONNECTED) {
+                            // History banner: the KA2 we last connected to, so reconnecting is one tap.
+                            Surface(
+                                color = Color(0xFF0B1220),
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, Color(0xFF60A5FA).copy(alpha = 0.35f)),
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable(enabled = bleStatus != BleConnectionStatus.CONNECTING) {
+                                            repo.ble.connect(saved.address)
+                                        }
+                                        .padding(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    Icon(Icons.Default.Bluetooth, contentDescription = null, tint = Color(0xFF60A5FA))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            "LAST CONNECTED KA2",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = Color(0xFF93C5FD),
+                                        )
+                                        Text(saved.name, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                                        Text(
+                                            saved.address,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = Color(0xFF9CA3AF),
+                                        )
+                                    }
+                                    Button(
+                                        onClick = { repo.ble.connect(saved.address) },
+                                        enabled = bleStatus != BleConnectionStatus.CONNECTING,
+                                        contentPadding = PaddingValues(horizontal = 14.dp),
+                                    ) {
+                                        Text(if (bleStatus == BleConnectionStatus.CONNECTING) "Connecting" else "Connect")
+                                    }
+                                }
+                            }
+                        }
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(onClick = { repo.ble.startScan() }) {
                             Text(if (bleStatus == BleConnectionStatus.SCANNING) "Scanning..." else "Scan KA2")
@@ -259,7 +312,16 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
                             Text(d.name, fontWeight = FontWeight.SemiBold)
                             Text(d.address, style = MaterialTheme.typography.bodySmall, color = Color(0xFF9CA3AF))
                         }
-                        Text("${d.rssi} dBm", color = Color(0xFF4ADE80))
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text("${d.rssi} dBm", color = Color(0xFF4ADE80))
+                            if (d.address == savedDevice?.address || d.name == savedDevice?.name) {
+                                Text(
+                                    "Last connected",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color(0xFF60A5FA),
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -1517,9 +1579,29 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
                         OutlinedButton(onClick = { repo.remoteSupport() }) { Text("Remote Support") }
                     }
                     Spacer(Modifier.height(8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = { repo.acceptTerms() }, enabled = isConnected) {
-                            Text("Accept Terms / Training")
+                    val termsDone = dev.termsAccepted == true && dev.trainingCompleted == true
+                    Text(
+                        text = when {
+                            termsDone -> "KA2 onboarding: Terms & Training accepted ✓"
+                            dev.termsAccepted == null -> "KA2 onboarding: state unknown (this KA2 firmware does not report it)"
+                            else -> "KA2 onboarding: not accepted — KA2 shows its Terms & Training screen on boot"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (termsDone) Color(0xFF4ADE80) else Color(0xFF93C5FD),
+                    )
+                    if (!termsDone) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(onClick = { termsConfirm = true }, enabled = isConnected) {
+                                Text("Accept Terms / Training")
+                            }
+                        }
+                        if (termsSent) {
+                            Text(
+                                if (dev.termsAccepted == false) "Sent to KA2 — waiting for KA2 to confirm…"
+                                else "Sent to KA2 — this firmware version does not confirm it back",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(0xFFFBBF24),
+                            )
                         }
                     }
                     Spacer(Modifier.height(8.dp))
@@ -1709,6 +1791,37 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
             },
             dismissButton = {
                 TextButton(onClick = { safetyDialog = null }) { Text("Cancel") }
+            },
+        )
+    }
+    if (termsConfirm) {
+        AlertDialog(
+            onDismissRequest = { termsConfirm = false },
+            title = { Text("Accept Terms / Training on KA2?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "This sends one instruction to YOUR KA2 that marks its two onboarding steps as done, exactly as if you had tapped through them on the KA2 screen:",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Text("• Terms & Conditions — the upstream openpilot agreement KA2 displays (https://comma.ai/terms).", style = MaterialTheme.typography.bodySmall)
+                    Text("• Training Guide — the driver-monitoring tutorial, attention notice and record-front notice.", style = MaterialTheme.typography.bodySmall)
+                    Text(
+                        "Afterwards KA2 boots straight to its normal screen instead of the onboarding overlay. Nothing is sent to Kommu, comma or any server — the setting stays on the device, and you can still re-read the terms on KA2 or at https://comma.ai/terms.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color(0xFF9CA3AF),
+                    )
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    repo.acceptTerms()
+                    termsConfirm = false
+                    termsSent = true
+                }) { Text("Agree on KA2") }
+            },
+            dismissButton = {
+                TextButton(onClick = { termsConfirm = false }) { Text("Cancel") }
             },
         )
     }

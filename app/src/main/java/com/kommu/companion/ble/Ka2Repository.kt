@@ -116,6 +116,9 @@ data class Ka2DeviceState(
     val curveSpeedControllerEnabled: Boolean = false,
     val curveSpeedMaxLatAccel: String = "1.8",
     val supportsCurveSpeedController: Boolean = false,
+    // KA2 onboarding state (null = firmware does not report it)
+    val termsAccepted: Boolean? = null,
+    val trainingCompleted: Boolean? = null,
 )
 
 data class Ka2NavLane(
@@ -700,6 +703,8 @@ class Ka2Repository(val ble: Ka2BleManager) {
             supportsCurveSpeedController = prev.supportsCurveSpeedController ||
                 m.containsKey("CurveSpeedControllerEnabled") ||
                 m.containsKey("CurveSpeedMaxLatAccel"),
+            termsAccepted = parseBoolParam(m["TermsAccepted"]) ?: prev.termsAccepted,
+            trainingCompleted = parseBoolParam(m["TrainingCompleted"]) ?: prev.trainingCompleted,
         )
     }
 
