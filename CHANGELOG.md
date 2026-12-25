@@ -7,6 +7,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ## [Unreleased]
 
 ### Added
+- **Wider steering tune options in Device Settings:** `Corner Lookahead` gains a `+0.30s` preset and `DNGA Steering Ramp Rate` gains a `6 Max` (300/s) preset, each with updated tooltips.
 - **KA2 onboarding state & Accept Terms/Training confirmation:** Device Settings now shows whether KA2's Terms & Training are accepted (from the firmware settings stream) and asks for confirmation with a plain-English explanation before marking them done, with a "sent" note until KA2 confirms.
 - **BLE auto-reconnect on Bluetooth toggle + history banner:** turning Bluetooth on (or launching with it off and enabling it later) auto-connects to the saved KA2, falling back to a BLE scan when the direct connect stalls; pressing **Scan KA2** auto-connects when the saved KA2 appears. The BLE card shows a "Last connected KA2" banner with a one-tap Connect.
 - **Clear Car Error Codes (DTC):** parked-only Device Settings button (with confirmation) that asks KA2 to broadcast the DNGA DTC clear frame; disabled with a hint when ignition is off or the car is moving, and surfaces KA2 errors.

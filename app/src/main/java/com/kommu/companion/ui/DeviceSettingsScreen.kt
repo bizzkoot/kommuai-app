@@ -1099,7 +1099,7 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
                             title = "Corner Lookahead",
                             technical = "Extra seconds added to the lookahead when sampling model yaw for steering, so turn-in starts earlier. Saved to KA2 ka2_lat_tune; requires service restart.",
                             beforeOff = "0.00s Stock: standard openpilot steering timing.",
-                            afterOn = "+0.10s / +0.20s: steering starts turning earlier before a corner (can feel eager on straights).",
+                            afterOn = "+0.10s / +0.20s / +0.30s: steering starts turning earlier before a corner (can feel eager on straights).",
                         )) { helpDialog = it }
                     }
                     Text(
@@ -1134,7 +1134,7 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        listOf("0.0" to "0.00s Stock", "0.10" to "+0.10s", "0.20" to "+0.20s").forEach { (valStr, label) ->
+                        listOf("0.0" to "0.00s Stock", "0.10" to "+0.10s", "0.20" to "+0.20s", "0.30" to "+0.30s").forEach { (valStr, label) ->
                             val selected = (lookaheadVal.toDoubleOrNull() ?: 0.0) == (valStr.toDoubleOrNull() ?: 0.0)
                             val lookaheadEnabled = isConnected && dev.supportsCornerLookahead
                             if (selected) {
@@ -1198,14 +1198,14 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
                                 HelpIconButton(OptionHelp(
                                     key = "DngaSteerDeltaUp",
                                     title = "DNGA Steering Ramp Rate",
-                                    technical = "Sets STEER_DELTA_UP steering torque ramp rate per second (3 = 150/s, 4 = 200/s, 5 = 250/s). Saved to KA2 ka2_lat_tune; restart service to apply.",
+                                    technical = "Sets STEER_DELTA_UP steering torque ramp rate per second (3 = 150/s, 4 = 200/s, 5 = 250/s, 6 = 300/s). Saved to KA2 ka2_lat_tune; restart service to apply.",
                                     beforeOff = "3 Stock: safest, factory ramp rate; keep this if unsure.",
-                                    afterOn = "4 Responsive / 5 Tight: faster steering torque ramp; may reduce outer-lane drift but can feel twitchy.",
+                                    afterOn = "4 Responsive / 5 Tight / 6 Max: faster steering torque ramp; may reduce outer-lane drift but can feel twitchy.",
                                 )) { helpDialog = it }
                             }
                             Spacer(Modifier.height(4.dp))
                             Text(
-                                text = "Increases how fast EPS steering torque ramps up (3 = 150/s Stock, 4 = 200/s, 5 = 250/s). Can reduce outer-lane drift, but higher values may feel sharper or twitchier on straight highways. Not enforced by panda safety firmware — test carefully and keep at 3 if unsure. Restart KA2 service to apply.",
+                                text = "Increases how fast EPS steering torque ramps up (3 = 150/s Stock, 4 = 200/s, 5 = 250/s, 6 = 300/s). Can reduce outer-lane drift, but higher values may feel sharper or twitchier on straight highways. Not enforced by panda safety firmware — test carefully and keep at 3 if unsure. Restart KA2 service to apply.",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = Color(0xFFFEF08A),
                             )
@@ -1215,7 +1215,7 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                listOf("3" to "3 Stock", "4" to "4 Resp.", "5" to "5 Tight").forEach { (valStr, label) ->
+                                listOf("3" to "3 Stock", "4" to "4 Resp.", "5" to "5 Tight", "6" to "6 Max").forEach { (valStr, label) ->
                                     val selected = (deltaUpVal.toDoubleOrNull()?.toInt() ?: 3) == valStr.toInt()
                                     val deltaEnabled = isConnected && dev.supportsDngaSteerDeltaUp
                                     if (selected) {
