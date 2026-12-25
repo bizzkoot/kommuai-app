@@ -7,6 +7,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ## [Unreleased]
 
 ### Added
+- **Own-car icon toggle in Drive:** a car button in the Drive header hides/shows the ego car on the road view (saved in app prefs); hiding it enlarges the Lane Hug arc by 30% so it covers more of the canvas width.
 - **Wider steering tune options in Device Settings:** `Corner Lookahead` gains a `+0.30s` preset and `DNGA Steering Ramp Rate` gains a `6 Max` (300/s) preset, each with updated tooltips.
 - **KA2 onboarding state & Accept Terms/Training confirmation:** Device Settings now shows whether KA2's Terms & Training are accepted (from the firmware settings stream) and asks for confirmation with a plain-English explanation before marking them done, with a "sent" note until KA2 confirms.
 - **BLE auto-reconnect on Bluetooth toggle + history banner:** turning Bluetooth on (or launching with it off and enabling it later) auto-connects to the saved KA2, falling back to a BLE scan when the direct connect stalls; pressing **Scan KA2** auto-connects when the saved KA2 appears. The BLE card shows a "Last connected KA2" banner with a one-tap Connect.
@@ -23,6 +24,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - Hide legacy **Conditional Experimental Mode** controls when the connected firmware does not expose them (e.g. openpilot 1.0 branches with Autospeed).
 - **Features Package** flags are now gated by car model (`lks-tactile` and `stock-acc` are Proton-only, `ignore-dm` for all), rendered as filled/outlined buttons, and described in plain English; the DNGA/Perodua warning card is hidden for Proton.
 - **Drive HUD** Lane Hug arc and ego car got higher contrast (dark casing stroke, brighter track/steering trail/knob, opaque chevron buttons) so they stay readable over the road view.
+- **Drive HUD Lane Hug arc** is thicker (22dp casing, 14dp track, 10dp steering trail, larger center knob) and its apex now sits fully inside the canvas instead of being clipped at the top edge.
 
 ## [0.1.0] - 2026-12-23
 

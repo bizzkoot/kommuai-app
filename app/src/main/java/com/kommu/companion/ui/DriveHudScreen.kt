@@ -30,6 +30,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -53,6 +54,10 @@ fun DriveHudScreen(
 
     val smoothedDrive = rememberSmoothedDriveState(rawDrive)
     var showEventHistory by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    // Reuses the nav prefs file so the setting is included in app backups.
+    val prefs = remember { context.getSharedPreferences("kommu_nav", android.content.Context.MODE_PRIVATE) }
+    var showEgoCar by remember { mutableStateOf(prefs.getBoolean("show_ego_car", true)) }
 
     Column(
         modifier = Modifier
@@ -125,6 +130,26 @@ fun DriveHudScreen(
                 }
             }
             Spacer(modifier = Modifier.width(8.dp))
+            Box(
+                modifier = Modifier
+                    .size(26.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xCC1F2937))
+                    .border(1.dp, if (showEgoCar) Color(0xFF4ADE80) else Color(0xFF4B5563), CircleShape)
+                    .clickable {
+                        showEgoCar = !showEgoCar
+                        prefs.edit().putBoolean("show_ego_car", showEgoCar).apply()
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Default.DirectionsCar,
+                    contentDescription = if (showEgoCar) "Hide own car icon" else "Show own car icon",
+                    tint = if (showEgoCar) Color(0xFF4ADE80) else Color(0xFF6B7280),
+                    modifier = Modifier.size(15.dp),
+                )
+            }
+            Spacer(modifier = Modifier.width(6.dp))
             Surface(
                 onClick = onGoConnect,
                 shape = RoundedCornerShape(10.dp),
@@ -169,6 +194,7 @@ fun DriveHudScreen(
         ) {
             FilteredRoadCanvas(
                 drive = smoothedDrive,
+                showEgoCar = showEgoCar,
                 modifier = Modifier.fillMaxSize(),
             )
 
@@ -395,6 +421,7 @@ fun DriveHudScreen(
                 pathOffset = pathOffset,
                 steeringDemand = smoothedDrive.steeringDemand,
                 enabled = hugEnabled,
+                barScale = if (showEgoCar) 1f else 1.3f,
                 onNudge = { delta -> setPathOffset(pathOffset + delta) },
                 onReset = { setPathOffset(0.0) },
                 modifier = Modifier
@@ -723,6 +750,7 @@ private fun catmullRom(p0: Double, p1: Double, p2: Double, p3: Double, t: Double
 @Composable
 private fun FilteredRoadCanvas(
     drive: Ka2DriveState,
+    showEgoCar: Boolean,
     modifier: Modifier = Modifier,
 ) {
     Canvas(modifier = modifier) {
@@ -854,15 +882,17 @@ private fun FilteredRoadCanvas(
 
         // Ego car matches projected lane width at bottom; lower body is cropped below the
         // canvas edge. Visible height is ~45% lower than before (~34% -> ~19% of canvas height).
-        val egoCarH = 104f * egoScale
-        val maxVisibleEgoH = h * 0.34f * 0.55f
-        val egoBottomY = h + (egoCarH - maxVisibleEgoH).coerceAtLeast(0f)
-        drawSimple2dCar(
-            centerBottom = Offset(w / 2f, egoBottomY),
-            scale = egoScale,
-            bodyColor = Color(0xFFB8C4D4),
-            accentColor = if (drive.enabled) Color(0xFF22C55E) else Color(0xFF3B82F6),
-        )
+        if (showEgoCar) {
+            val egoCarH = 104f * egoScale
+            val maxVisibleEgoH = h * 0.34f * 0.55f
+            val egoBottomY = h + (egoCarH - maxVisibleEgoH).coerceAtLeast(0f)
+            drawSimple2dCar(
+                centerBottom = Offset(w / 2f, egoBottomY),
+                scale = egoScale,
+                bodyColor = Color(0xFFB8C4D4),
+                accentColor = if (drive.enabled) Color(0xFF22C55E) else Color(0xFF3B82F6),
+            )
+        }
     }
 }
 
@@ -1009,6 +1039,7 @@ private fun LaneHugArcOverlay(
     pathOffset: Double,
     steeringDemand: Double,
     enabled: Boolean,
+    barScale: Float = 1f,
     onNudge: (Double) -> Unit,
     onReset: () -> Unit,
     modifier: Modifier = Modifier,
@@ -1051,17 +1082,19 @@ private fun LaneHugArcOverlay(
 
             Canvas(
                 modifier = Modifier
-                    .width(176.dp)
-                    .height(26.dp)
+                    .width((176f * barScale).dp)
+                    .height((26f * barScale).dp)
                     .clip(RoundedCornerShape(13.dp))
                     .clickable(enabled = canReset) { onReset() },
             ) {
-                val padX = 10.dp.toPx()
+                val casingW = 22.dp.toPx()
+                val padX = casingW / 2f + 2.dp.toPx()
                 val startX = padX
                 val endX = size.width - padX
-                val endY = size.height - 6.dp.toPx()
+                val endY = size.height - casingW / 2f
                 val ctrlX = size.width / 2f
-                val ctrlY = -4.dp.toPx()
+                // Puts the arc apex exactly casingW/2 from the canvas top so the thick stroke is not clipped.
+                val ctrlY = casingW - endY
 
                 fun pointOnArc(t: Float): Offset {
                     val u = 1f - t
@@ -1078,18 +1111,18 @@ private fun LaneHugArcOverlay(
                 drawPath(
                     path = trackPath,
                     color = Color(0xCC0B101A),
-                    style = Stroke(width = 11.dp.toPx(), cap = StrokeCap.Round),
+                    style = Stroke(width = casingW, cap = StrokeCap.Round),
                 )
                 // Solid muted slate arc track
                 drawPath(
                     path = trackPath,
                     color = Color(0xE6334155),
-                    style = Stroke(width = 7.dp.toPx(), cap = StrokeCap.Round),
+                    style = Stroke(width = 14.dp.toPx(), cap = StrokeCap.Round),
                 )
                 drawPath(
                     path = trackPath,
                     color = Color(0x38FFFFFF),
-                    style = Stroke(width = 1.dp.toPx(), cap = StrokeCap.Round),
+                    style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round),
                 )
 
                 // Reactive model steeringDemand segment from center
@@ -1108,7 +1141,7 @@ private fun LaneHugArcOverlay(
                     drawPath(
                         path = demandPath,
                         color = Color(0xFF38BDF8),
-                        style = Stroke(width = 5.dp.toPx(), cap = StrokeCap.Round),
+                        style = Stroke(width = 10.dp.toPx(), cap = StrokeCap.Round),
                     )
                 }
 
@@ -1116,9 +1149,9 @@ private fun LaneHugArcOverlay(
                 val centerPt = pointOnArc(0.5f)
                 drawLine(
                     color = Color(0xE6FFFFFF),
-                    start = Offset(centerPt.x, centerPt.y - 4.dp.toPx()),
-                    end = Offset(centerPt.x, centerPt.y + 4.dp.toPx()),
-                    strokeWidth = 1.5.dp.toPx(),
+                    start = Offset(centerPt.x, centerPt.y - 6.dp.toPx()),
+                    end = Offset(centerPt.x, centerPt.y + 6.dp.toPx()),
+                    strokeWidth = 3.dp.toPx(),
                     cap = StrokeCap.Round,
                 )
 
