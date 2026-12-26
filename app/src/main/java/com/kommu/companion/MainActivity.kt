@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Map
@@ -29,6 +30,7 @@ import com.kommu.companion.ui.DeviceSettingsScreen
 import com.kommu.companion.ui.DriveHudScreen
 import com.kommu.companion.ui.LogsScreen
 import com.kommu.companion.ui.NavigationScreen
+import com.kommu.companion.ui.SelfTestScreen
 
 class MainActivity : ComponentActivity() {
 
@@ -75,6 +77,9 @@ class MainActivity : ComponentActivity() {
                         3 -> {
                             app.ka2Repository.selectChannel(BleConstants.CHANNEL_SETTINGS)
                         }
+                        4 -> {
+                            app.ka2Repository.selectChannel(BleConstants.CHANNEL_SETTINGS)
+                        }
                     }
                 }
 
@@ -105,6 +110,12 @@ class MainActivity : ComponentActivity() {
                                 icon = { Icon(Icons.Default.Settings, contentDescription = "Device") },
                                 label = { Text("Device") },
                             )
+                            NavigationBarItem(
+                                selected = tab == 4,
+                                onClick = { tab = 4 },
+                                icon = { Icon(Icons.Default.Checklist, contentDescription = "Test") },
+                                label = { Text("Test") },
+                            )
                         }
                     }
                 ) { padding ->
@@ -114,6 +125,7 @@ class MainActivity : ComponentActivity() {
                             1 -> DriveHudScreen(app.ka2Repository, app.navCoordinator, onGoConnect = { tab = 3 })
                             2 -> LogsScreen(app.driveLogStore, app.ka2Repository)
                             3 -> DeviceSettingsScreen(app.ka2Repository)
+                            4 -> SelfTestScreen(app.ka2Repository)
                         }
                     }
                 }

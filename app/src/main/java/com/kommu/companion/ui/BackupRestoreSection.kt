@@ -36,6 +36,7 @@ val KA2_PERSISTENT_BACKUP_KEYS = listOf(
     "SpeedLimitControllerEnabled",
     "SpeedLimitOffsetKph",
     "StopSignStopsEnabled",
+    "MadsEnabled",
 )
 
 @Composable

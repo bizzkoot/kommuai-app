@@ -128,6 +128,24 @@ fun DriveHudScreen(
                         )
                     }
                 }
+                // MADS: brake override keeps steering engaged (firmware 5eb113878+ with MadsEnabled on)
+                if (dev.madsEnabled && rawDrive.enabled && rawDrive.brakePressed) {
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = Color(0xFFF59E0B).copy(alpha = 0.18f),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFF59E0B).copy(alpha = 0.6f)),
+                    ) {
+                        Text(
+                            text = "MADS · steering kept",
+                            color = Color(0xFFFDE68A),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                            maxLines = 1,
+                        )
+                    }
+                }
             }
             Spacer(modifier = Modifier.width(8.dp))
             Box(
@@ -270,6 +288,33 @@ fun DriveHudScreen(
                                     fontSize = 10.sp,
                                     color = Color(0xFFFDE68A),
                                 )
+                            }
+                        }
+                        // OSM speed-limit ceiling (display only — set speed & cluster stay unchanged)
+                        if (rawDrive.speedLimitKph != null || rawDrive.appliedCapKph != null) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                            ) {
+                                rawDrive.speedLimitKph?.let { limit ->
+                                    Text(
+                                        text = "LIMIT $limit",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontSize = 10.sp,
+                                        color = Color(0xFFE5E7EB),
+                                        maxLines = 1,
+                                    )
+                                }
+                                rawDrive.appliedCapKph?.let { cap ->
+                                    Text(
+                                        text = "CAP $cap",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (rawDrive.speedLimitActive) Color(0xFF4ADE80) else Color(0xFF9CA3AF),
+                                        maxLines = 1,
+                                    )
+                                }
                             }
                         }
                     }
@@ -641,6 +686,14 @@ private fun rememberSmoothedDriveState(target: Ka2DriveState): Ka2DriveState {
                         )
                     },
                     nav = t.nav,
+                    speedLimitKph = t.speedLimitKph,
+                    appliedCapKph = t.appliedCapKph,
+                    speedLimitActive = t.speedLimitActive,
+                    controlsAllowed = t.controlsAllowed,
+                    pandaFaults = t.pandaFaults,
+                    safetyTxBlocked = t.safetyTxBlocked,
+                    gasPressed = t.gasPressed,
+                    brakePressed = t.brakePressed,
                 )
             }
         }

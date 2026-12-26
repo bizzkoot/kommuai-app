@@ -809,6 +809,19 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
                                 afterOn = "ON: KA2 slows and holds at mapped stop signs on your route; gas releases it.",
                             ),
                         ),
+                        ForkToggleOption(
+                            key = "MadsEnabled",
+                            label = "Keep Steering While Braking (MADS)",
+                            checked = dev.madsEnabled,
+                            supported = dev.supportsMadsEnabled,
+                            help = OptionHelp(
+                                key = "MadsEnabled",
+                                title = "Keep Steering While Braking (MADS)",
+                                technical = "Brake overrides longitudinal only - steering stays engaged while braking and longitudinal resumes when you release the brake. Off = openpilot disengages on brake. Still unverified on the car - bench test first. Has no Pause state and never steers without ACC set.",
+                                beforeOff = "OFF (default): a brake press disengages openpilot completely, same as stock.",
+                                afterOn = "ON: brake press keeps lateral steering active, drops gas/brake commands; release resumes both steering and speed control. Leave OFF unless you are happy after testing.",
+                            ),
+                        ),
                     )
                     forkToggles.filter { opt ->
                         opt.supported && (query.isEmpty() || matches(opt.label) || matches(opt.key) ||

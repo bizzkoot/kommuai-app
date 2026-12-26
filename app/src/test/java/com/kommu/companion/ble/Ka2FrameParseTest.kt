@@ -1,0 +1,72 @@
+package com.kommu.companion.ble
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class Ka2FrameParseTest {
+    @Test
+    fun speedLimitKeysPresentAreParsed() {
+        val frame = parseSpeedLimitFrame(
+            mapOf("speedLimitKph" to 90, "appliedCapKph" to 95, "speedLimitActive" to true)
+        )
+        assertEquals(90, frame.speedLimitKph)
+        assertEquals(95, frame.appliedCapKph)
+        assertTrue(frame.speedLimitActive)
+    }
+
+    @Test
+    fun absentSpeedLimitKeysAreCleared() {
+        val frame = parseSpeedLimitFrame(mapOf("vMps" to 12.0))
+        assertNull(frame.speedLimitKph)
+        assertNull(frame.appliedCapKph)
+        assertFalse(frame.speedLimitActive)
+    }
+
+    @Test
+    fun zeroCapIsTreatedAsAbsent() {
+        val frame = parseSpeedLimitFrame(mapOf("speedLimitKph" to 90, "appliedCapKph" to 0, "speedLimitActive" to true))
+        assertEquals(90, frame.speedLimitKph)
+        assertNull(frame.appliedCapKph)
+        assertFalse(frame.speedLimitActive)
+    }
+
+    @Test
+    fun diagMapIsParsed() {
+        val diag = parseDiagMap(
+            mapOf(
+                "commit" to "d1c6b2409",
+                "dirty" to 0,
+                "pandaFw" to "DEV-21df61f1-DEBUG",
+                "pandaFaults" to 0,
+                "pandaFaultStatus" to "0",
+                "safetyMode" to "19",
+                "txBlocked" to 0,
+                "controlsAllowed" to true,
+                "heartbeatLost" to false,
+                "modelBackend" to "rknn",
+                "modelSha" to "e075747c74ed35d2",
+                "modelLoadSeconds" to 1.2,
+                "latestRoute" to "/data/media/0/realdata/2026-12-26--09-10-00",
+            )
+        )
+        assertNotNull(diag)
+        diag!!
+        assertEquals("d1c6b2409", diag.commit)
+        assertEquals(0, diag.pandaFaults)
+        assertEquals("19", diag.safetyMode)
+        assertEquals(true, diag.controlsAllowed)
+        assertEquals("rknn", diag.modelBackend)
+        assertTrue(diag.modelSha.startsWith("e075747c"))
+        assertEquals(1.2, diag.modelLoadSeconds, 0.0001)
+    }
+
+    @Test
+    fun missingDiagYieldsNull() {
+        assertNull(parseDiagMap(null))
+        assertNull(parseDiagMap(emptyMap<String, Any?>()))
+    }
+}

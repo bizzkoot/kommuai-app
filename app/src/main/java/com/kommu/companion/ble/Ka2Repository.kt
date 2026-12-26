@@ -29,6 +29,22 @@ data class Ka2NavControl(
     val overrides: String = "",
 )
 
+data class Ka2DiagState(
+    val commit: String = "",
+    val dirty: Int = 0,
+    val pandaFw: String = "",
+    val pandaFaults: Int? = null,
+    val pandaFaultStatus: String = "",
+    val safetyMode: String = "",
+    val txBlocked: Int? = null,
+    val controlsAllowed: Boolean? = null,
+    val heartbeatLost: Boolean? = null,
+    val modelBackend: String = "",
+    val modelSha: String = "",
+    val modelLoadSeconds: Double = 0.0,
+    val latestRoute: String = "",
+)
+
 data class Ka2GpsPosition(
     val latitude: Double = 0.0,
     val longitude: Double = 0.0,
@@ -123,6 +139,9 @@ data class Ka2DeviceState(
     val speedLimitControllerEnabled: Boolean = true,
     val speedLimitOffsetKph: Int = 0,
     val stopSignStopsEnabled: Boolean = true,
+    // Default OFF on firmware (BOOL_DEFAULTS["MadsEnabled"] == "0")
+    val madsEnabled: Boolean = false,
+    val supportsMadsEnabled: Boolean = false,
     val supportsGreenLightAlert: Boolean = false,
     val supportsLeadDepartingAlert: Boolean = false,
     val supportsSharpCurveAlert: Boolean = false,
@@ -132,6 +151,9 @@ data class Ka2DeviceState(
     // KA2 onboarding state (null = firmware does not report it)
     val termsAccepted: Boolean? = null,
     val trainingCompleted: Boolean? = null,
+    // Self-test diagnostics (null = firmware has no diag support)
+    val diag: Ka2DiagState? = null,
+    val stopAnalysisResult: String = "",
 )
 
 data class Ka2NavLane(
@@ -200,6 +222,16 @@ data class Ka2DriveState(
     val laneProbs: List<Double> = emptyList(),
     val roadEdges: List<ModelPolyline> = emptyList(),
     val nav: Ka2NavBanner? = null,
+    // OSM speed-limit ceiling (ceiling-only; driver's set speed is unchanged)
+    val speedLimitKph: Int? = null,
+    val appliedCapKph: Int? = null,
+    val speedLimitActive: Boolean = false,
+    // Live panda/pedal state for the self-test screen
+    val controlsAllowed: Boolean? = null,
+    val pandaFaults: Int? = null,
+    val safetyTxBlocked: Int? = null,
+    val gasPressed: Boolean = false,
+    val brakePressed: Boolean = false,
 )
 
 data class Ka2VideoSegment(
@@ -317,6 +349,10 @@ class Ka2Repository(val ble: Ka2BleManager) {
     fun formatSd() = sendSettings(mapOf("msgType" to "formatSD"))
     fun remoteSupport() = sendSettings(mapOf("msgType" to "remoteSupport"))
     fun acceptTerms() = sendSettings(mapOf("msgType" to "tncAccepted"))
+    fun runStopAnalysis() {
+        _deviceState.update { it.copy(stopAnalysisResult = "") }
+        sendSettings(mapOf("msgType" to "runStopAnalysis"))
+    }
 
     fun updateAction(action: String) = sendSettings(mapOf("msgType" to "update", "action" to action))
     fun enterUpdateMode() = sendSettings(
@@ -722,6 +758,8 @@ class Ka2Repository(val ble: Ka2BleManager) {
             speedLimitControllerEnabled = parseBoolParam(m["SpeedLimitControllerEnabled"]) ?: prev.speedLimitControllerEnabled,
             speedLimitOffsetKph = parseIntParam(m["SpeedLimitOffsetKph"]) ?: prev.speedLimitOffsetKph,
             stopSignStopsEnabled = parseBoolParam(m["StopSignStopsEnabled"]) ?: prev.stopSignStopsEnabled,
+            madsEnabled = parseBoolParam(m["MadsEnabled"]) ?: prev.madsEnabled,
+            supportsMadsEnabled = prev.supportsMadsEnabled || m.containsKey("MadsEnabled"),
             supportsGreenLightAlert = prev.supportsGreenLightAlert || m.containsKey("GreenLightAlert"),
             supportsLeadDepartingAlert = prev.supportsLeadDepartingAlert || m.containsKey("LeadDepartingAlert"),
             supportsSharpCurveAlert = prev.supportsSharpCurveAlert || m.containsKey("SharpCurveAlert"),
@@ -730,6 +768,8 @@ class Ka2Repository(val ble: Ka2BleManager) {
             supportsStopSignStops = prev.supportsStopSignStops || m.containsKey("StopSignStopsEnabled"),
             termsAccepted = parseBoolParam(m["TermsAccepted"]) ?: prev.termsAccepted,
             trainingCompleted = parseBoolParam(m["TrainingCompleted"]) ?: prev.trainingCompleted,
+            diag = if (m.containsKey("diag")) parseDiagMap(m["diag"] as? Map<*, *>) ?: prev.diag else prev.diag,
+            stopAnalysisResult = (m["stopAnalysisResult"] as? String) ?: prev.stopAnalysisResult,
         )
     }
 
@@ -821,6 +861,7 @@ class Ka2Repository(val ble: Ka2BleManager) {
         val yawRate = (m["yr"] as? Number)?.toDouble() ?: 0.0
         val roadSlope = (m["pt"] as? Number)?.toDouble() ?: 0.0
         val prevDrive = _driveState.value
+        val speedLimit = parseSpeedLimitFrame(m)
         val parsedEvents = if (m.containsKey("eventHistory")) {
             val next = parseEventHistory(m["eventHistory"] as? List<*>)
             if (next == prevDrive.eventHistory) prevDrive.eventHistory else next
@@ -864,6 +905,14 @@ class Ka2Repository(val ble: Ka2BleManager) {
             laneProbs = laneProbs,
             roadEdges = roadEdges,
             nav = navBanner,
+            speedLimitKph = speedLimit.speedLimitKph,
+            appliedCapKph = speedLimit.appliedCapKph,
+            speedLimitActive = speedLimit.speedLimitActive,
+            controlsAllowed = (m["controlsAllowed"] as? Boolean) ?: prevDrive.controlsAllowed,
+            pandaFaults = parseIntParam(m["pandaFaults"]) ?: prevDrive.pandaFaults,
+            safetyTxBlocked = parseIntParam(m["safetyTxBlocked"]) ?: prevDrive.safetyTxBlocked,
+            gasPressed = (m["gasPressed"] as? Boolean) ?: prevDrive.gasPressed,
+            brakePressed = (m["brakePressed"] as? Boolean) ?: prevDrive.brakePressed,
         )
     }
 
@@ -1016,4 +1065,46 @@ class Ka2Repository(val ble: Ka2BleManager) {
             (m[k] as? List<*>)?.mapNotNull { (it as? Number)?.toDouble() } ?: emptyList()
         return ModelPolyline(x = nums("x"), y = nums("y"), z = nums("z"))
     }
+}
+
+internal data class SpeedLimitFrame(
+    val speedLimitKph: Int? = null,
+    val appliedCapKph: Int? = null,
+    val speedLimitActive: Boolean = false,
+)
+
+// Firmware omits these keys when there is no OSM match / the cap is not binding, so absence must clear them.
+internal fun parseSpeedLimitFrame(m: Map<String, Any?>): SpeedLimitFrame {
+    val limit = (m["speedLimitKph"] as? Number)?.toInt()?.takeIf { it > 0 }
+    val cap = (m["appliedCapKph"] as? Number)?.toInt()?.takeIf { it > 0 }
+    return SpeedLimitFrame(
+        speedLimitKph = limit,
+        appliedCapKph = cap,
+        speedLimitActive = cap != null && (m["speedLimitActive"] as? Boolean ?: false),
+    )
+}
+
+internal fun parseDiagMap(raw: Map<*, *>?): Ka2DiagState? {
+    if (raw == null || raw.isEmpty()) return null
+    fun str(key: String) = (raw[key] as? String).orEmpty()
+    fun int(key: String): Int? = when (val v = raw[key]) {
+        is Number -> v.toInt()
+        is String -> v.trim().toIntOrNull()
+        else -> null
+    }
+    return Ka2DiagState(
+        commit = str("commit"),
+        dirty = int("dirty") ?: 0,
+        pandaFw = str("pandaFw"),
+        pandaFaults = int("pandaFaults"),
+        pandaFaultStatus = str("pandaFaultStatus"),
+        safetyMode = str("safetyMode"),
+        txBlocked = int("txBlocked"),
+        controlsAllowed = raw["controlsAllowed"] as? Boolean,
+        heartbeatLost = raw["heartbeatLost"] as? Boolean,
+        modelBackend = str("modelBackend"),
+        modelSha = str("modelSha"),
+        modelLoadSeconds = (raw["modelLoadSeconds"] as? Number)?.toDouble() ?: 0.0,
+        latestRoute = str("latestRoute"),
+    )
 }

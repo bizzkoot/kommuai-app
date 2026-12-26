@@ -7,6 +7,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ## [Unreleased]
 
 ### Added
+- **Guided Self-Test tab:** a new **Test** bottom-nav tab walks the physical test sheet inside the app — live device snapshot (firmware, panda faults/safety mode, model backend + SHA-256), timed pedal watch for `controls_allowed` auto-verdict, MADS on/off test buttons, live speed-limit/cap watch, model backend check, stop-analysis runner, and a 6-item regression checklist, ending in a **Copy report** / **Share** block in the exact "what to send back" format. Results persist and degrade cleanly on firmware without diagnostics.
+- **MADS toggle ("Keep Steering While Braking"):** Device Settings switch for `MadsEnabled` (default OFF, hidden on older firmware) that keeps lateral steering active while braking and resumes longitudinal on release, with a tooltip explaining it never steers without ACC.
+- **Drive HUD speed limit + applied cap:** the HUD centre block shows the OSM posted `LIMIT` and the active `CAP` (green while capping) — ceiling-only, your set speed and the cluster stay unchanged.
+- **Drive HUD MADS braking chip:** a `MADS · steering kept` badge appears while braking with MADS on and openpilot engaged.
 - **Own-car icon toggle in Drive:** a car button in the Drive header hides/shows the ego car on the road view (saved in app prefs); hiding it enlarges the Lane Hug arc by 30% so it covers more of the canvas width.
 - **Wider steering tune options in Device Settings:** `Corner Lookahead` gains a `+0.30s` preset and `DNGA Steering Ramp Rate` gains a `6 Max` (300/s) preset, each with updated tooltips.
 - **KA2 onboarding state & Accept Terms/Training confirmation:** Device Settings now shows whether KA2's Terms & Training are accepted (from the firmware settings stream) and asks for confirmation with a plain-English explanation before marking them done, with a "sent" note until KA2 confirms.
