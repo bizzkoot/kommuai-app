@@ -232,6 +232,8 @@ data class Ka2DriveState(
     val safetyTxBlocked: Int? = null,
     val gasPressed: Boolean = false,
     val brakePressed: Boolean = false,
+    // ECO/PWR drive-mode candidate CAN bits (Test tab watch)
+    val driveModeCandidates: Map<String, Boolean> = emptyMap(),
 )
 
 data class Ka2VideoSegment(
@@ -913,6 +915,7 @@ class Ka2Repository(val ble: Ka2BleManager) {
             safetyTxBlocked = parseIntParam(m["safetyTxBlocked"]) ?: prevDrive.safetyTxBlocked,
             gasPressed = (m["gasPressed"] as? Boolean) ?: prevDrive.gasPressed,
             brakePressed = (m["brakePressed"] as? Boolean) ?: prevDrive.brakePressed,
+            driveModeCandidates = parseDriveModeCandidates(m["dmCand"]),
         )
     }
 
@@ -1065,6 +1068,20 @@ class Ka2Repository(val ble: Ka2BleManager) {
             (m[k] as? List<*>)?.mapNotNull { (it as? Number)?.toDouble() } ?: emptyList()
         return ModelPolyline(x = nums("x"), y = nums("y"), z = nums("z"))
     }
+}
+
+// dmCand = { "752.6.6": 0/1, ... } raw CAN bits watched for the ECO/PWR drive-mode signal.
+internal fun parseDriveModeCandidates(raw: Any?): Map<String, Boolean> {
+    val map = raw as? Map<*, *> ?: return emptyMap()
+    return map.mapNotNull { (k, v) ->
+        val key = k as? String ?: return@mapNotNull null
+        val bit = when (v) {
+            is Boolean -> v
+            is Number -> v.toInt() != 0
+            else -> return@mapNotNull null
+        }
+        key to bit
+    }.toMap()
 }
 
 internal data class SpeedLimitFrame(

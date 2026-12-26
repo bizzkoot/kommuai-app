@@ -69,4 +69,11 @@ class Ka2FrameParseTest {
         assertNull(parseDiagMap(null))
         assertNull(parseDiagMap(emptyMap<String, Any?>()))
     }
+
+    @Test
+    fun driveModeCandidatesAreParsed() {
+        val cand = parseDriveModeCandidates(mapOf("752.6.6" to 1, "427.3.4" to 0, "520.1.3" to true))
+        assertEquals(mapOf("752.6.6" to true, "427.3.4" to false, "520.1.3" to true), cand)
+        assertTrue(parseDriveModeCandidates(null).isEmpty())
+    }
 }

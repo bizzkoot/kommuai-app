@@ -25,6 +25,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - **Curve Speed Controller (CSC) toggle now saves:** boolean KA2 settings are sent via `saveToggle` so they write as real BOOL params instead of failing with a string-to-INT/BOOL type mismatch.
 
 ### Changed
+- **Test tab now watches the ECO/PWR drive-mode candidates:** the finished T1–T6 guided self-test cards were removed; the tab keeps the device snapshot and adds a live list of 8 candidate CAN bits (`address.byte.bit`, from KA2 `dmCand`) that highlight when they flip — press the car's ECO/NORMAL/POWER button to find the drive-mode signal. The report is now device state + candidate snapshot.
 - Hide legacy **Conditional Experimental Mode** controls when the connected firmware does not expose them (e.g. openpilot 1.0 branches with Autospeed).
 - **Features Package** flags are now gated by car model (`lks-tactile` and `stock-acc` are Proton-only, `ignore-dm` for all), rendered as filled/outlined buttons, and described in plain English; the DNGA/Perodua warning card is hidden for Proton.
 - **Drive HUD** Lane Hug arc and ego car got higher contrast (dark casing stroke, brighter track/steering trail/knob, opaque chevron buttons) so they stay readable over the road view.
