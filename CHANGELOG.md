@@ -7,6 +7,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ## [Unreleased]
 
 ### Added
+- **Test tab verification telemetry + per-build checklist:** the device snapshot now also shows the model file (split vs single), `modeld` RSS in MB, dropped frames / drop %, and MADS state; a new **Verify this build** card lists the pending on-road checks (split backend, RSS, drops, lateral, MADS, DNGA/panda, LED, audio, camerad) with PASS/FAIL + note, persisted per firmware build and included in the copied/shared report.
 - **Guided Self-Test tab:** a new **Test** bottom-nav tab walks the physical test sheet inside the app — live device snapshot (firmware, panda faults/safety mode, model backend + SHA-256), timed pedal watch for `controls_allowed` auto-verdict, MADS on/off test buttons, live speed-limit/cap watch, model backend check, stop-analysis runner, and a 6-item regression checklist, ending in a **Copy report** / **Share** block in the exact "what to send back" format. Results persist and degrade cleanly on firmware without diagnostics.
 - **MADS toggle ("Keep Steering While Braking"):** Device Settings switch for `MadsEnabled` (default OFF, hidden on older firmware) that keeps lateral steering active while braking and resumes longitudinal on release, with a tooltip explaining it never steers without ACC.
 - **Drive HUD speed limit + applied cap:** the HUD centre block shows the OSM posted `LIMIT` and the active `CAP` (green while capping) — ceiling-only, your set speed and the cluster stay unchanged.

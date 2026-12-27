@@ -50,6 +50,13 @@ class Ka2FrameParseTest {
                 "modelBackend" to "rknn",
                 "modelSha" to "e075747c74ed35d2",
                 "modelLoadSeconds" to 1.2,
+                "modelName" to "ka2/vision_fp16.rknn.gz+policy_additive_mask.rknn.gz",
+                "modeldRssMb" to 384.2,
+                "frameDropPerc" to 0.4,
+                "droppedFrames" to 7,
+                "madsActive" to true,
+                "madsEnabled" to true,
+                "madsState" to "enabled",
                 "latestRoute" to "/data/media/0/realdata/2026-12-26--09-10-00",
             )
         )
@@ -62,6 +69,13 @@ class Ka2FrameParseTest {
         assertEquals("rknn", diag.modelBackend)
         assertTrue(diag.modelSha.startsWith("e075747c"))
         assertEquals(1.2, diag.modelLoadSeconds, 0.0001)
+        assertEquals("ka2/vision_fp16.rknn.gz+policy_additive_mask.rknn.gz", diag.modelName)
+        assertEquals(384.2, diag.modeldRssMb, 0.0001)
+        assertEquals(0.4, diag.frameDropPerc, 0.0001)
+        assertEquals(7, diag.droppedFrames)
+        assertEquals(true, diag.madsActive)
+        assertEquals(true, diag.madsEnabled)
+        assertEquals("enabled", diag.madsState)
     }
 
     @Test

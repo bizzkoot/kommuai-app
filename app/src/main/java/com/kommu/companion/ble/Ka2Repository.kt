@@ -40,8 +40,15 @@ data class Ka2DiagState(
     val controlsAllowed: Boolean? = null,
     val heartbeatLost: Boolean? = null,
     val modelBackend: String = "",
+    val modelName: String = "",
     val modelSha: String = "",
     val modelLoadSeconds: Double = 0.0,
+    val modeldRssMb: Double = 0.0,
+    val frameDropPerc: Double = 0.0,
+    val droppedFrames: Int = 0,
+    val madsActive: Boolean? = null,
+    val madsEnabled: Boolean? = null,
+    val madsState: String = "",
     val latestRoute: String = "",
 )
 
@@ -1120,8 +1127,15 @@ internal fun parseDiagMap(raw: Map<*, *>?): Ka2DiagState? {
         controlsAllowed = raw["controlsAllowed"] as? Boolean,
         heartbeatLost = raw["heartbeatLost"] as? Boolean,
         modelBackend = str("modelBackend"),
+        modelName = str("modelName"),
         modelSha = str("modelSha"),
         modelLoadSeconds = (raw["modelLoadSeconds"] as? Number)?.toDouble() ?: 0.0,
+        modeldRssMb = (raw["modeldRssMb"] as? Number)?.toDouble() ?: 0.0,
+        frameDropPerc = (raw["frameDropPerc"] as? Number)?.toDouble() ?: 0.0,
+        droppedFrames = int("droppedFrames") ?: 0,
+        madsActive = raw["madsActive"] as? Boolean,
+        madsEnabled = raw["madsEnabled"] as? Boolean,
+        madsState = str("madsState"),
         latestRoute = str("latestRoute"),
     )
 }

@@ -2,6 +2,7 @@ package com.kommu.companion.ui
 
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.os.SystemClock
 import androidx.compose.foundation.layout.*
@@ -26,8 +27,9 @@ private val ST_AMBER = Color(0xFFFDE68A)
 private val ST_GREY = Color(0xFF9CA3AF)
 
 /**
- * Test tab: device snapshot plus the ECO/PWR drive-mode candidate watch. Press the car's
- * ECO/PWR button while on this tab; the bit that flips is the drive-mode CAN signal.
+ * Test tab: device snapshot (incl. model backend/RSS/drops/MADS), the per-build verification
+ * checklist and the ECO/PWR drive-mode candidate watch. Press the car's ECO/PWR button while on
+ * this tab; the bit that flips is the drive-mode CAN signal.
  */
 @Composable
 fun SelfTestScreen(repo: Ka2Repository) {
@@ -73,7 +75,29 @@ fun SelfTestScreen(repo: Ka2Repository) {
         }
     }
 
-    val report = buildSelfTestReport(diag = dev.diag, candidates = cand)
+    val prefs = remember { context.getSharedPreferences("kommu_selftest", Context.MODE_PRIVATE) }
+    var verifyEntries by remember { mutableStateOf(emptyMap<String, String>()) }
+    val buildCommit = dev.diag?.commit.orEmpty()
+    // per-build: a new firmware commit clears the recorded results
+    LaunchedEffect(buildCommit) {
+        if (buildCommit.isBlank()) return@LaunchedEffect
+        if (prefs.getString("verify_commit", "") != buildCommit) {
+            prefs.edit().clear().putString("verify_commit", buildCommit).apply()
+            verifyEntries = emptyMap()
+        } else {
+            verifyEntries = BUILD_VERIFY_ITEMS.mapNotNull { item ->
+                prefs.getString("verify_${item.id}", null)?.let { item.id to it }
+            }.toMap()
+        }
+    }
+
+    fun setVerify(item: VerifyItem, status: VerifyStatus, note: String) {
+        val encoded = encodeVerifyEntry(status, note)
+        verifyEntries = verifyEntries + (item.id to encoded)
+        prefs.edit().putString("verify_${item.id}", encoded).apply()
+    }
+
+    val report = buildSelfTestReport(diag = dev.diag, candidates = cand, checklist = verifyEntries)
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -129,6 +153,20 @@ fun SelfTestScreen(repo: Ka2Repository) {
                                 "Model: ${diag.modelBackend.ifBlank { "?" }}" +
                                     " · models loaded in ${"%.1f".format(diag.modelLoadSeconds)}s"
                             )
+                            if (diag.modelName.isNotBlank()) add("Model file: ${diag.modelName}")
+                            if (diag.modeldRssMb > 0.0 || diag.droppedFrames > 0 || diag.frameDropPerc > 0.0) {
+                                add(
+                                    "modeld RSS: ${"%.1f".format(diag.modeldRssMb)} MB" +
+                                        " · drops ${diag.droppedFrames} (${"%.1f".format(diag.frameDropPerc)} %)"
+                                )
+                            }
+                            if (diag.madsState.isNotBlank() || diag.madsActive != null || diag.madsEnabled != null) {
+                                add(
+                                    "MADS: ${diag.madsState.ifBlank { "?" }}" +
+                                        " · enabled ${diag.madsEnabled ?: "?"}" +
+                                        " · active ${diag.madsActive ?: "?"}"
+                                )
+                            }
                             if (diag.modelSha.isNotBlank()) add("SHA-256: ${diag.modelSha.take(16)}…")
                             if (diag.latestRoute.isNotBlank()) add("Latest route: ${diag.latestRoute}")
                         }
@@ -203,6 +241,75 @@ fun SelfTestScreen(repo: Ka2Repository) {
                             style = MaterialTheme.typography.labelSmall,
                             color = ST_GREY,
                         )
+                    }
+                }
+            }
+        }
+
+        // --- Build verification checklist ---
+        item {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "Verify this build",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            text = if (buildCommit.isBlank()) "build unknown" else "build $buildCommit",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = ST_GREY,
+                        )
+                    }
+                    Text(
+                        text = "Results are kept per firmware build and cleared when a new commit shows up. " +
+                            "Mark PASS / FAIL, add a note, then Copy/Share the report below.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color(0xFFD1D5DB),
+                    )
+                    BUILD_VERIFY_ITEMS.forEach { item ->
+                        val (status, note) = decodeVerifyEntry(verifyEntries[item.id])
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = item.title,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color(0xFFE5E7EB),
+                            )
+                            Text(item.hint, style = MaterialTheme.typography.labelSmall, color = ST_GREY)
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                FilterChip(
+                                    selected = status == VerifyStatus.PASS,
+                                    onClick = {
+                                        setVerify(item, if (status == VerifyStatus.PASS) VerifyStatus.NONE else VerifyStatus.PASS, note)
+                                    },
+                                    label = { Text("PASS") },
+                                )
+                                FilterChip(
+                                    selected = status == VerifyStatus.FAIL,
+                                    onClick = {
+                                        setVerify(item, if (status == VerifyStatus.FAIL) VerifyStatus.NONE else VerifyStatus.FAIL, note)
+                                    },
+                                    label = { Text("FAIL") },
+                                )
+                            }
+                            OutlinedTextField(
+                                value = note,
+                                onValueChange = { setVerify(item, status, it) },
+                                modifier = Modifier.fillMaxWidth(),
+                                singleLine = true,
+                                textStyle = MaterialTheme.typography.labelSmall,
+                                placeholder = { Text("note (optional)", style = MaterialTheme.typography.labelSmall) },
+                            )
+                        }
                     }
                 }
             }
