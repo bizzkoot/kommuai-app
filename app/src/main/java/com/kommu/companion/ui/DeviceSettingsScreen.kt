@@ -978,7 +978,7 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
                                     fontWeight = FontWeight.Bold,
                                 )
                                 Text(
-                                    text = "Driving assistance is paused so updates have full memory. Auto-exits after 15 min idle or 2 min disconnected.",
+                                    text = "Driving assistance is paused and KA2's parked battery/offroad shutdown is held so you can debug with the engine off. Auto-exits after 30 min, 2 min after the app disconnects, or below 11.8 V.",
                                     color = Color(0xFFFEF08A),
                                     style = MaterialTheme.typography.labelSmall,
                                 )
@@ -1011,7 +1011,7 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
                     } else if (!dev.isOffroad) {
                         Button(
                             onClick = {
-                                confirmAction = "Confirm the vehicle is parked and NOT moving. KA2 will pause driving assistance so you can update safely." to {
+                                confirmAction = "Confirm the vehicle is parked and NOT moving. KA2 will pause driving assistance and hold off its parked shutdown while the app stays connected (resumes below 11.8 V)." to {
                                     repo.enterUpdateMode()
                                 }
                             },
