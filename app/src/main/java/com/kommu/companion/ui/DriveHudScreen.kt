@@ -456,10 +456,14 @@ fun DriveHudScreen(
             }
 
             // Curved Lane Hug + live steeringDemand arc overlay
-            val pathOffset = dev.drivePathOffset.toDoubleOrNull() ?: 0.0
+            // The settings stream only runs while the settings channel is selected, so this tab
+            // never receives the echoed DrivePathOffset; keep it local and re-seed when it changes.
+            val serverOffset = dev.drivePathOffset.toDoubleOrNull() ?: 0.0
+            var pathOffset by remember(serverOffset) { mutableStateOf(serverOffset) }
             val hugEnabled = bleStatus == BleConnectionStatus.CONNECTED && dev.supportsDrivePathOffset
             val setPathOffset: (Double) -> Unit = { next ->
                 val clamped = kotlin.math.round(next.coerceIn(-0.25, 0.25) * 100.0) / 100.0
+                pathOffset = clamped
                 repo.saveConfig(mapOf("DrivePathOffset" to if (clamped == 0.0) "0.0" else "%.2f".format(clamped)))
             }
             LaneHugArcOverlay(
