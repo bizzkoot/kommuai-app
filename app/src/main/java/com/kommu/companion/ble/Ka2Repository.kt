@@ -642,7 +642,7 @@ class Ka2Repository(val ble: Ka2BleManager) {
         val prev = _deviceState.value
         val toggleKeys = listOf(
             "OpenpilotEnabledToggle", "QuietMode", "IsAlcEnabled", "IsLdwEnabled",
-            "SshEnabled", "ConditionalExperimentalMode", "RecordFront",
+            "SshEnabled", "ExperimentalMode", "ConditionalExperimentalMode", "RecordFront",
             "UpdateAvailable", "UpdaterFetchAvailable",
             "NavDesiresAllowed", "NavLongitudinalAllowed", "NavLanePositioningAllowed",
         )
@@ -650,6 +650,7 @@ class Ka2Repository(val ble: Ka2BleManager) {
         for (k in toggleKeys) {
             (m[k] as? Boolean)?.let { newToggles[k] = it }
         }
+        if ("ExperimentalMode" !in m) newToggles.remove("ExperimentalMode")
         if ("ConditionalExperimentalMode" !in m) newToggles.remove("ConditionalExperimentalMode")
         val stopList = m["navStopList"] as? List<*>
         val stops = stopList?.mapNotNull { raw ->

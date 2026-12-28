@@ -137,6 +137,13 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
             afterOn = "ON: Silent cabin for normal engage/disengage; only urgent take-over warnings sound.",
         ),
         OptionHelp(
+            key = "ExperimentalMode",
+            title = "Experimental Mode (AI Speed)",
+            technical = "Controls whether the op10 e2e model candidate can cap cruise acceleration (ExperimentalMode). When OFF, non-braking e2e outputs yield to set-speed cruise while lead following, negative e2e braking, curves, and stop signs remain active.",
+            beforeOff = "OFF (Recommended): Cruise smoothly resumes back to your set speed after brake, gas, or +RES; braking for cars, curves, and obstacles stays active.",
+            afterOn = "ON: Upstream op10 AI model fully controls speed ceiling and acceleration (may creep below set speed).",
+        ),
+        OptionHelp(
             key = "ConditionalExperimentalMode",
             title = "Conditional Experimental",
             technical = "Master switch that dynamically switches longitudinal planner into vision-based Experimental Mode for curves and slow leads, plus any enabled sub-toggles below.",
@@ -464,6 +471,7 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
                     onToggle = { expandedSection = if (expandedSection == "toggles") "" else "toggles" },
                 ) {
                     toggleOptions
+                        .filterNot { it.key == "ExperimentalMode" && !dev.toggles.containsKey("ExperimentalMode") }
                         .filterNot { it.key == "ConditionalExperimentalMode" && !dev.toggles.containsKey("ConditionalExperimentalMode") }
                         .filter { query.isEmpty() || matches(it.title) || matches(it.key) || matches(it.technical) }
                         .forEach { opt ->
