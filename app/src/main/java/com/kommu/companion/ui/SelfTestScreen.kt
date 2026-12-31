@@ -97,7 +97,12 @@ fun SelfTestScreen(repo: Ka2Repository) {
         prefs.edit().putString("verify_${item.id}", encoded).apply()
     }
 
-    val report = buildSelfTestReport(diag = dev.diag, candidates = cand, checklist = verifyEntries)
+    val report = buildSelfTestReport(
+        diag = dev.diag,
+        candidates = cand,
+        checklist = verifyEntries,
+        tune = buildTuneLine(dev),
+    )
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -167,6 +172,38 @@ fun SelfTestScreen(repo: Ka2Repository) {
                                         " · active ${diag.madsActive ?: "?"}"
                                 )
                             }
+                            if (diag.lateralState.isNotBlank() || diag.latSaturated != null) {
+                                add(
+                                    "Lateral: ${diag.lateralState.ifBlank { "?" }}" +
+                                        " · angleErr ${"%.2f".format(diag.angleError)}°" +
+                                        " · saturated ${diag.latSaturated ?: "?"}" +
+                                        " · steerPressed ${diag.steerPressed ?: "?"}" +
+                                        " · authLimited ${diag.steerAuthorityLimited ?: "?"}"
+                                )
+                            }
+                            if (diag.ltpValid != null || diag.ltpCalPerc > 0) {
+                                add(
+                                    "torqued: factor ${"%.2f".format(diag.ltpFactor)} (raw ${"%.2f".format(diag.ltpFactorRaw)})" +
+                                        " · friction ${"%.3f".format(diag.ltpFriction)} (raw ${"%.3f".format(diag.ltpFrictionRaw)})" +
+                                        " · offset ${"%.3f".format(diag.ltpOffset)}" +
+                                        " · cal ${diag.ltpCalPerc}% · valid ${diag.ltpValid ?: "?"} · used ${diag.ltpUseParams ?: "?"}"
+                                )
+                            }
+                            if (diag.latDelayStatus.isNotBlank() || diag.latDelay > 0.0) {
+                                add(
+                                    "lagd: delay ${"%.2f".format(diag.latDelay)} s" +
+                                        " · ${diag.latDelayStatus.ifBlank { "?" }}" +
+                                        " · validBlocks ${diag.latDelayBlocks}"
+                                )
+                            }
+                            if (diag.steerRatio > 0.0) {
+                                add(
+                                    "paramsd: steerRatio ${"%.2f".format(diag.steerRatio)}" +
+                                        " · stiffness ${"%.3f".format(diag.stiffnessFactor)}" +
+                                        " · angleOffset ${"%.2f".format(diag.angleOffsetDeg)}°"
+                                )
+                            }
+                            torquedPinWarning(diag)?.let { add("⚠ ${it}") }
                             if (diag.modelSha.isNotBlank()) add("SHA-256: ${diag.modelSha.take(16)}…")
                             if (diag.latestRoute.isNotBlank()) add("Latest route: ${diag.latestRoute}")
                         }
@@ -179,6 +216,19 @@ fun SelfTestScreen(repo: Ka2Repository) {
                             " · gas=${drive.gasPressed} · brake=${drive.brakePressed}",
                         style = MaterialTheme.typography.labelSmall,
                         color = ST_GREY,
+                    )
+                    val speedOk = drive.vEgoKph >= 64.0
+                    Text(
+                        text = "Tune: ${buildTuneLine(dev)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontFamily = FontFamily.Monospace,
+                        color = ST_GREY,
+                    )
+                    Text(
+                        text = "Speed: ${if (drive.vEgoKph > 0.0) "%.0f".format(drive.vEgoKph) else "--"} kph" +
+                            (if (drive.vEgoKph > 0.0) (if (speedOk) " · highway gate ok (≥ 64 kph)" else " · below highway gate (64 kph)") else ""),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (speedOk) ST_GREEN else ST_GREY,
                     )
                 }
             }

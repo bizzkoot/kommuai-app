@@ -1,7 +1,10 @@
 package com.kommu.companion.ui
 
+import com.kommu.companion.ble.Ka2DeviceState
 import com.kommu.companion.ble.Ka2DiagState
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -72,15 +75,83 @@ class SelfTestReportTest {
     @Test
     fun verifyReportShowsTodoPassFail() {
         val entries = mapOf(
-            "split" to encodeVerifyEntry(VerifyStatus.PASS, "rknn_split"),
-            "rss" to encodeVerifyEntry(VerifyStatus.FAIL, "grew 200 MB/h"),
-            "drops" to encodeVerifyEntry(VerifyStatus.NONE, ""),
+            "torque_ab" to encodeVerifyEntry(VerifyStatus.PASS, "sweepers ok"),
+            "lagd" to encodeVerifyEntry(VerifyStatus.FAIL, "still unestimated"),
+            "weave" to encodeVerifyEntry(VerifyStatus.NONE, ""),
         )
         val lines = buildVerifyReport(entries).lines()
         assertEquals(BUILD_VERIFY_ITEMS.size, lines.size)
-        assertTrue(lines.any { it == "[PASS] Split RKNN backend is live — rknn_split" })
-        assertTrue(lines.any { it == "[FAIL] modeld RSS stays flat — grew 200 MB/h" })
-        assertTrue(lines.any { it.startsWith("[TODO] Few frame drops") })
+        assertTrue(lines.any { it == "[PASS] LateralController torque A/B drive — sweepers ok" })
+        assertTrue(lines.any { it == "[FAIL] lagd lateralDelay fills — still unestimated" })
+        assertTrue(lines.any { it.startsWith("[TODO] HighwaySmoothingLevel A/B") })
+    }
+
+    @Test
+    fun deviceStateLineCarriesLateralLearnerTelemetry() {
+        val diag = Ka2DiagState(
+            commit = "4fe01e8",
+            lateralState = "pidState",
+            angleError = 1.25,
+            latSaturated = false,
+            steerPressed = false,
+            steerAuthorityLimited = true,
+            ltpValid = true,
+            ltpFactor = 0.0,
+            ltpFactorRaw = 0.562,
+            ltpFriction = 0.0,
+            ltpFrictionRaw = 0.286,
+            ltpOffset = 0.143,
+            ltpCalPerc = 100,
+            ltpUseParams = false,
+            latDelay = 0.68,
+            latDelayStatus = "unestimated",
+            latDelayBlocks = 0,
+            steerRatio = 19.53,
+            stiffnessFactor = 0.999,
+            angleOffsetDeg = 0.5,
+        )
+        val line = buildDeviceStateLine(diag)
+        assertTrue(line.contains("lat_state=pidState"))
+        assertTrue(line.contains("angle_err=1.25"))
+        assertTrue(line.contains("lat_sat=false"))
+        assertTrue(line.contains("steer_pressed=false"))
+        assertTrue(line.contains("auth_limited=true"))
+        assertTrue(line.contains("ltp_valid=true"))
+        assertTrue(line.contains("ltp_factor=0.00"))
+        assertTrue(line.contains("ltp_factor_raw=0.56"))
+        assertTrue(line.contains("ltp_friction_raw=0.286"))
+        assertTrue(line.contains("ltp_cal=100%"))
+        assertTrue(line.contains("ltp_used=false"))
+        assertTrue(line.contains("lat_delay=0.68"))
+        assertTrue(line.contains("lat_delay_status=unestimated"))
+        assertTrue(line.contains("lat_delay_blocks=0"))
+        assertTrue(line.contains("steer_ratio=19.53"))
+        assertTrue(line.contains("stiffness=0.999"))
+        assertTrue(line.contains("angle_offset=0.50"))
+    }
+
+    @Test
+    fun torquedPinWarningFiresOnlyWhenPinnedAtFloor() {
+        assertNull(torquedPinWarning(null))
+        assertNull(torquedPinWarning(Ka2DiagState(ltpFactor = 1.75, ltpFactorRaw = 1.75)))
+        assertNull(torquedPinWarning(Ka2DiagState(ltpFactor = 1.78, ltpFactorRaw = 1.66)))
+        assertNotNull(torquedPinWarning(Ka2DiagState(ltpFactor = 1.75, ltpFactorRaw = 1.66)))
+    }
+
+    @Test
+    fun tuneLineAndReportCarryCurrentTune() {
+        val dev = Ka2DeviceState(
+            lateralController = "torque",
+            highwaySmoothingLevel = 30,
+            longJerkPct = 50,
+            longFollowTimeS = "1.30",
+            cornerLookahead = "0.10",
+            dngaSteerDeltaUp = "5",
+        )
+        val tune = buildTuneLine(dev)
+        assertEquals("controller=torque smoothing=30 jerk=50% follow=1.30s lookahead=0.10 deltaUp=5", tune)
+        val report = buildSelfTestReport(diag = null, candidates = emptyMap(), tune = tune)
+        assertTrue(report.contains("Tune: controller=torque smoothing=30"))
     }
 
     @Test

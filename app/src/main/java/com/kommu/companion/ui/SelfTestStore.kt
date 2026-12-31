@@ -1,6 +1,8 @@
 package com.kommu.companion.ui
 
+import com.kommu.companion.ble.Ka2DeviceState
 import com.kommu.companion.ble.Ka2DiagState
+import kotlin.math.abs
 
 internal fun buildDeviceStateLine(diag: Ka2DiagState?): String {
     if (diag == null) return "unavailable (KA2 firmware has no diag support)"
@@ -26,23 +28,70 @@ internal fun buildDeviceStateLine(diag: Ka2DiagState?): String {
         if (diag.madsState.isNotBlank()) append(" mads=${diag.madsState}")
         diag.madsEnabled?.let { append(" mads_enabled=$it") }
         diag.madsActive?.let { append(" mads_active=$it") }
+        // Lateral controller + Tier-1 learner telemetry (TODO-e7a4c291)
+        if (diag.lateralState.isNotBlank()) {
+            append(" lat_state=${diag.lateralState}")
+            append(" angle_err=${"%.2f".format(diag.angleError)}")
+        }
+        diag.latSaturated?.let { append(" lat_sat=$it") }
+        diag.steerPressed?.let { append(" steer_pressed=$it") }
+        diag.steerAuthorityLimited?.let { append(" auth_limited=$it") }
+        if (diag.ltpValid != null || diag.ltpCalPerc > 0) {
+            append(" ltp_valid=${diag.ltpValid}")
+            append(" ltp_factor=${"%.2f".format(diag.ltpFactor)}")
+            append(" ltp_factor_raw=${"%.2f".format(diag.ltpFactorRaw)}")
+            append(" ltp_friction=${"%.3f".format(diag.ltpFriction)}")
+            append(" ltp_friction_raw=${"%.3f".format(diag.ltpFrictionRaw)}")
+            append(" ltp_offset=${"%.3f".format(diag.ltpOffset)}")
+            append(" ltp_cal=${diag.ltpCalPerc}%")
+            diag.ltpUseParams?.let { append(" ltp_used=$it") }
+        }
+        if (diag.latDelay > 0.0 || diag.latDelayStatus.isNotBlank()) {
+            append(" lat_delay=${"%.2f".format(diag.latDelay)}")
+            append(" lat_delay_status=${diag.latDelayStatus.ifBlank { "?" }}")
+            append(" lat_delay_blocks=${diag.latDelayBlocks}")
+        }
+        if (diag.steerRatio > 0.0) {
+            append(" steer_ratio=${"%.2f".format(diag.steerRatio)}")
+            append(" stiffness=${"%.3f".format(diag.stiffnessFactor)}")
+            append(" angle_offset=${"%.2f".format(diag.angleOffsetDeg)}")
+        }
         if (diag.latestRoute.isNotBlank()) append(" route=${diag.latestRoute}")
     }
 }
 
-/** One build-verification checklist row for the Test tab (AUDIT §5 / §7.4). */
+/** Current ka2_lat_tune values the app already receives, one compact line for the Test tab/report. */
+internal fun buildTuneLine(dev: Ka2DeviceState): String =
+    "controller=${dev.lateralController}" +
+        " smoothing=${dev.highwaySmoothingLevel}" +
+        " jerk=${dev.longJerkPct}%" +
+        " follow=${dev.longFollowTimeS}s" +
+        " lookahead=${dev.cornerLookahead.ifBlank { "?" }}" +
+        " deltaUp=${dev.dngaSteerDeltaUp.ifBlank { "?" }}"
+
+/** The torqued sanity band floors at 1.75 with the [2.5, 2.5, 0.1] placeholder prior; flag a pinned learner. */
+internal fun torquedPinWarning(diag: Ka2DiagState?): String? {
+    val d = diag ?: return null
+    if (d.ltpFactorRaw <= 0.0) return null
+    if (abs(d.ltpFactor - 1.75) < 0.02 && d.ltpFactorRaw < d.ltpFactor - 0.05) {
+        return "torqued pinned at the 1.75 floor (raw ${"%.2f".format(d.ltpFactorRaw)}) — lower the PERODUA_ALZA prior in override.toml"
+    }
+    return null
+}
+
+/** One build-verification checklist row for the Test tab (open TODOs + road-unvalidated fixes). */
 internal data class VerifyItem(val id: String, val title: String, val hint: String)
 
 internal val BUILD_VERIFY_ITEMS = listOf(
-    VerifyItem("split", "Split RKNN backend is live", "Model row shows rknn_split — first on-road start of the new runner"),
-    VerifyItem("rss", "modeld RSS stays flat", "Watch modeld RSS (MB) over a 45 min+ drive; ~180 MB/h growth means the CL leak is still open"),
-    VerifyItem("drops", "Few frame drops", "Dropped frames / drop % stay near zero on the split backend"),
-    VerifyItem("lateral", "Action-head lateral feel", "CornerLookahead=0.0 / DngaSteerDeltaUp=3 — no inner-line hugging"),
-    VerifyItem("mads", "MADS state machine", "Engage, brake hold, gas override, ACC cancel, LKC button"),
-    VerifyItem("panda", "DNGA / panda bench", "safety_mode=19, tx_blocked=0, controls_allowed follows the pedals"),
-    VerifyItem("led", "Status LED states", "Solid blue on disengage, solid green on override, red/orange blink by severity"),
-    VerifyItem("audio", "es8388 chimes + mic", "Chimes and mic use es8388, not HDMI/DP"),
-    VerifyItem("camerad", "Camera thumbnails", "Thumbnails still arrive after the duplicate-publisher removal"),
+    VerifyItem("torque_ab", "LateralController torque A/B drive", "Set LateralController=torque + restart; drive sweepers ≥ 64 kph; compare angle error and |out| saturation vs pid"),
+    VerifyItem("torqued_pin", "torqued factor is not pinned at 1.75", "On the torque drive: ltp_factor close to 1.75 with a lower ltp_factor_raw means the placeholder prior needs lowering"),
+    VerifyItem("lagd", "lagd lateralDelay fills", "Needs > 50 mph (80 kph) for 25 s: lat_delay_status=estimated and lat_delay_blocks > 0 (was unestimated / 0)"),
+    VerifyItem("steer_pressed", "steeringPressed is driver-only", "steer_pressed stays low in turns (was ~25% self-triggered by EPS torque)"),
+    VerifyItem("weave", "HighwaySmoothingLevel A/B", "Set 30 + restart, drive a ≥ 64 kph highway stretch: compare weave vs 0 while watching lat_sat"),
+    VerifyItem("long_feel", "LongJerkPct / LongFollowTimeS A/B", "Set LongJerkPct=50 / LongFollowTimeS=1.30 one at a time + restart; judge engage/brake feel vs defaults"),
+    VerifyItem("standstill", "Standstill gate — no creep", "ACC+MADS traffic stop: release brake behind a stopped car → stays put; a departing lead, gas or RES resumes"),
+    VerifyItem("stop_sign", "Stop-sign braking ramp", "Needs active app route + OSM stop node: hold ramps in only at the stop point (no crawl, no slam)"),
+    VerifyItem("hold_warning", "HOLD_WARNING echo", "Cluster shows the hands-on prompt when the stock camera raises it (never asserted in logs yet)"),
 )
 
 internal enum class VerifyStatus { NONE, PASS, FAIL }
@@ -69,15 +118,17 @@ internal fun buildVerifyReport(entries: Map<String, String>): String =
         "[${verifyStatusLabel(status)}] ${item.title}" + if (note.isNotBlank()) " — $note" else ""
     }
 
-/** Builds the "what to send back" block: device state plus the live drive-mode candidate bits. */
+/** Builds the "what to send back" block: device state, tune, live drive-mode candidate bits and the checklist. */
 internal fun buildSelfTestReport(
     diag: Ka2DiagState?,
     candidates: Map<String, Boolean>,
     checklist: Map<String, String> = emptyMap(),
+    tune: String = "",
 ): String {
     val bits = candidates.toSortedMap().entries.joinToString(" ") { (k, v) -> "$k=${if (v) 1 else 0}" }
-    return listOf(
+    return listOfNotNull(
         "Device state: ${buildDeviceStateLine(diag)}",
+        tune.takeIf { it.isNotBlank() }?.let { "Tune: $it" },
         "Drive mode candidates: ${bits.ifEmpty { "none" }}",
         "Build checklist:",
         buildVerifyReport(checklist),
