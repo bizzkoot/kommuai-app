@@ -131,11 +131,12 @@ class SelfTestReportTest {
     }
 
     @Test
-    fun torquedPinWarningFiresOnlyWhenPinnedAtFloor() {
+    fun torquedPinWarningFiresOnlyWhenPinnedAtBandEdge() {
         assertNull(torquedPinWarning(null))
         assertNull(torquedPinWarning(Ka2DiagState(ltpFactor = 1.75, ltpFactorRaw = 1.75)))
-        assertNull(torquedPinWarning(Ka2DiagState(ltpFactor = 1.78, ltpFactorRaw = 1.66)))
-        assertNotNull(torquedPinWarning(Ka2DiagState(ltpFactor = 1.75, ltpFactorRaw = 1.66)))
+        assertNull(torquedPinWarning(Ka2DiagState(ltpFactor = 1.75, ltpFactorRaw = 1.66)))
+        assertNotNull(torquedPinWarning(Ka2DiagState(ltpFactor = 1.225, ltpFactorRaw = 1.10)))
+        assertNotNull(torquedPinWarning(Ka2DiagState(ltpFactor = 2.275, ltpFactorRaw = 2.45)))
     }
 
     @Test

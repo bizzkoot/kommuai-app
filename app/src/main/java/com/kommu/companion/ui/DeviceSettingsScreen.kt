@@ -232,9 +232,65 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
     val systemHelp = OptionHelp(
         key = "System Maintenance",
         title = "System & Maintenance Actions",
-        technical = "Use Phone GPS sets NavLocationSource='phone'. Reset Calib clears LiveParameters/CalibrationParams. Format SD formats /data/media. Accept Terms / Training marks KA2's onboarding (Terms & Conditions + driver-monitoring Training Guide) as complete.",
+        technical = "Use Phone GPS sets NavLocationSource='phone'. Reset Calib clears LiveParameters/CalibrationParams. Format SD formats /data/media. Reboot restarts KA2. Accept Terms / Training marks KA2's onboarding (Terms & Conditions + driver-monitoring Training Guide) as complete.",
         beforeOff = "Normal: KA2 keeps existing calibration, dashcam videos, and default GPS.",
-        afterOn = "Reset Calib requires a short straight drive to recalibrate; Format SD permanently erases driving clips.",
+        afterOn = "Reset Calib requires a short straight drive to recalibrate; Format SD permanently erases driving clips; Reboot drops BLE until KA2 boots again (~1 min).",
+    )
+    val presetsHelp = OptionHelp(
+        key = "DriveProfilePresets",
+        title = "Drive Profile Presets",
+        technical = "One tap writes whichever tuning keys your firmware advertises: LongitudinalPersonality, DrivePathOffset, CornerLookahead and InitialCruiseSpeedKph. Missing keys are skipped, never guessed, and the result line lists exactly what was applied.",
+        beforeOff = "No change: KA2 keeps whatever tuning you set by hand.",
+        afterOn = "City Comfort = Relaxed gap, 0.0 m offset, stock lookahead, 40 km/h cruise • Highway = Standard gap, 0.10 s early turn-in, 90 km/h cruise • Tune Test = Aggressive gap, 0.20 s early turn-in, 60 km/h cruise.",
+    )
+    val highwaySmoothingHelp = OptionHelp(
+        key = "HighwaySmoothingLevel",
+        title = "Highway Weave Smoothing",
+        technical = "HighwaySmoothingLevel 0-100 % in ka2_lat_tune.json, read live by controlsd (~1 s). Blends desired curvature toward a 1.5 s slow baseline when the lateral demand is small and steady, only between 30 and 40 mph, and is bypassed in real bends (tight-curve / curvature-deviation checks). 100 % maps the correction gain to 0.1; 0 % or any out-of-range value = gain 1.0 (off).",
+        beforeOff = "0 Off (default): stock curvature passes through untouched.",
+        afterOn = "30 Light / 60 Med / 100 Max: progressively stronger damping of small steady highway weave; real curves still pass through.",
+    )
+    val longJerkHelp = OptionHelp(
+        key = "LongJerkPct",
+        title = "Acceleration Smoothness (LongJerkPct)",
+        technical = "LongJerkPct 25-200 % (default 100) multiplies the MPC jerk cost in long_mpc — how strongly the planner dislikes sudden changes in acceleration. Saved to ka2_lat_tune.json and applied live; out-of-range falls back to stock.",
+        beforeOff = "100 Stock: openpilot's normal speed-up and slow-down behaviour.",
+        afterOn = "50 Soft = gentler, slower easing into speed and braking (smoother for passengers); 150 Firm / 200 Max = quicker, more decisive accel and brake, snappier but less smooth.",
+    )
+    val longFollowHelp = OptionHelp(
+        key = "LongFollowTimeS",
+        title = "Gap to the Car in Front (LongFollowTimeS)",
+        technical = "LongFollowTimeS 0.5-3.0 s (0 = Auto) overrides the personality following time (t_follow) handed to the MPC by longitudinal_planner. Auto resolves to 1.45 s for Relaxed/Standard and 1.25 s for Aggressive. Saved to ka2_lat_tune.json and applied live; out-of-range falls back to Auto.",
+        beforeOff = "Auto (0): the gap follows Longitudinal Personality below — 1.45 s for Relaxed/Standard, 1.25 s for Aggressive.",
+        afterOn = "1.25 s = closer following, 1.45 s ≈ stock Standard, 1.75 s = leave a bigger gap. A value set here wins over the personality default.",
+    )
+    val lateralControllerHelp = OptionHelp(
+        key = "LateralController",
+        title = "Lateral Controller (EXPERIMENTAL)",
+        technical = "LateralController = 'pid' (stock angle PID) or 'torque' (openpilot LatControlTorque prototype). Only the DNGA car interface reads it, and it is read while the car params load — so it needs a KA2 service restart. Torque mode uses placeholder Perodua Alza calibration refined online by torqued.",
+        beforeOff = "pid (stock): how openpilot steers today — it works out the steering-wheel angle it wants and holds it.",
+        afterOn = "torque (proto): it instead pushes the wheel with a steering force and learns the car's response. DNGA only and unverified — keep pid unless you are bench testing.",
+    )
+    val navSourceHelp = OptionHelp(
+        key = "NavLocationSource",
+        title = "Navigation Location Source",
+        technical = "Sets the persistent NavLocationSource param: 'phone' = this app sends Mapbox road matches over BLE (NavRoadMatch), 'device' = KA2 matches its own GNSS. Switching clears the current match and forces a reroute if a route is loaded. On 'phone', KA2 falls back to its own GPS once the phone goes quiet and retakes the phone match when it returns.",
+        beforeOff = "Use KA2 GPS: KA2 navigates from its own GNSS receiver, no phone needed.",
+        afterOn = "Use Phone GPS: phone GPS drives guidance (usually fresher in city/tunnels); keep the app alive in the background.",
+    )
+    val remoteSupportHelp = OptionHelp(
+        key = "remoteSupport",
+        title = "Remote Support",
+        technical = "Sends msgType remoteSupport: KA2 runs /usr/kommu/support_tunnel.py and reports the first output line back as Support Output.",
+        beforeOff = "Idle: no support tunnel is opened.",
+        afterOn = "KA2 opens the support tunnel and shows its port/address under Support Output so support can connect.",
+    )
+    val dtcHelp = OptionHelp(
+        key = "dtcReset",
+        title = "Clear Car Error Codes (DTC)",
+        technical = "Sends msgType dtcReset; KA2 queues a DNGA DTC clear only when offroad, disengaged, standstill and the car ECU is alive. Any refusal is reported back as an error under the button.",
+        beforeOff = "Button disabled unless the ignition is on, the car is parked and assistance is disengaged.",
+        afterOn = "Stored engine/ADAS fault codes are erased; they return if the underlying fault is still active.",
     )
 
     LazyColumn(
@@ -347,10 +403,10 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
             val matches: (String) -> Boolean = { text -> query.isEmpty() || text.lowercase().contains(query) }
             val togglesKeywords = "driving navigation toggles kommuassist lane departure auto lane change quiet mode conditional experimental driver camera nav desires longitudinal positioning disengage accelerator always on dm record audio show debug info curve speed"
             val updatesKeywords = "software updates branch github repo check fetch install parked update mode"
-            val vehicleKeywords = "vehicle drive config path offset corner lookahead dnga steering ramp rate steer delta longitudinal personality initial cruise speed features package lks-tactile ignore-dm stock-acc gsm apn car model"
+            val vehicleKeywords = "vehicle drive config path offset corner lookahead dnga steering ramp rate steer delta longitudinal personality initial cruise speed features package lks-tactile ignore-dm stock-acc gsm apn car model preset presets profile highway weave smoothing jerk follow time lateral controller torque pid"
             val wifiKeywords = "wifi hotspot scan connect forget network"
             val sshKeywords = "ssh github keys public key"
-            val systemKeywords = "system maintenance phone gps ka2 gps remote support reset calibration format sd reboot camera height h nav control debug last nav position accept terms training tnc"
+            val systemKeywords = "system maintenance phone gps ka2 gps remote support reset calibration format sd reboot camera height h nav control debug last nav position accept terms training tnc dtc clear error codes location source"
 
             val showTogglesSection = query.isEmpty() || matches(togglesKeywords) || toggleOptions.any { matches(it.title) || matches(it.key) || matches(it.technical) }
             val showUpdatesSection = query.isEmpty() || matches(updatesKeywords)
@@ -379,7 +435,15 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
             item {
                 Card(modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Drive Profile Presets", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                "Drive Profile Presets",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.weight(1f),
+                            )
+                            HelpIconButton(presetsHelp) { helpDialog = it }
+                        }
                         val applyProfile: (String, Int, String, String, Int) -> Unit = { name, personality, offset, lookahead, cruise ->
                             val cfg = mutableMapOf<String, Any?>()
                             val applied = mutableListOf<String>()
@@ -1433,12 +1497,16 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
                     ) {
                         Column(modifier = Modifier.padding(10.dp)) {
                             // Highway weave smoothing
-                            Text(
-                                text = "Highway Weave Smoothing (HighwaySmoothingLevel)",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = Color(0xFFF3F4F6),
-                            )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = "Highway Weave Smoothing (HighwaySmoothingLevel)",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color(0xFFF3F4F6),
+                                    modifier = Modifier.weight(1f),
+                                )
+                                HelpIconButton(highwaySmoothingHelp) { helpDialog = it }
+                            }
                             Text(
                                 text = "Blends steering curvature toward a slow baseline above 30-40 mph to damp small highway weave. 0 = off (default).",
                                 style = MaterialTheme.typography.labelSmall,
@@ -1470,17 +1538,20 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
                             Spacer(Modifier.height(10.dp))
                             // Longitudinal feel
                             Text(
-                                text = "Longitudinal Feel (jerk + follow time)",
+                                text = "Longitudinal Feel (gas, brake & gap)",
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.SemiBold,
                                 color = Color(0xFFF3F4F6),
                             )
-                            Text(
-                                text = "Jerk % scales the MPC jerk cost (100 = stock). Follow time 0 = personality default.",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Color(0xFF9CA3AF),
-                            )
                             Spacer(Modifier.height(6.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("Acceleration smoothness", style = MaterialTheme.typography.labelMedium, color = Color(0xFFF3F4F6))
+                                    Text("How gently it speeds up and slows down", style = MaterialTheme.typography.labelSmall, color = Color(0xFF9CA3AF))
+                                }
+                                HelpIconButton(longJerkHelp) { helpDialog = it }
+                            }
+                            Spacer(Modifier.height(4.dp))
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 listOf("100" to "100 Stock", "50" to "50 Soft", "150" to "150 Firm", "200" to "200 Max").forEach { (valStr, label) ->
                                     val selected = dev.longJerkPct == valStr.toInt()
@@ -1503,7 +1574,15 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
                                     }
                                 }
                             }
-                            Spacer(Modifier.height(6.dp))
+                            Spacer(Modifier.height(8.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("Gap to the car in front", style = MaterialTheme.typography.labelMedium, color = Color(0xFFF3F4F6))
+                                    Text("Bigger = further back, smaller = closer", style = MaterialTheme.typography.labelSmall, color = Color(0xFF9CA3AF))
+                                }
+                                HelpIconButton(longFollowHelp) { helpDialog = it }
+                            }
+                            Spacer(Modifier.height(4.dp))
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 listOf("0" to "Auto", "1.25" to "1.25s", "1.45" to "1.45s", "1.75" to "1.75s").forEach { (valStr, label) ->
                                     val selected = (dev.longFollowTimeS.toDoubleOrNull() ?: 0.0) == (valStr.toDoubleOrNull() ?: 0.0)
@@ -1528,12 +1607,16 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
                             }
                             Spacer(Modifier.height(10.dp))
                             // Lateral controller prototype
-                            Text(
-                                text = "Lateral Controller (EXPERIMENTAL)",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = Color(0xFFF3F4F6),
-                            )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = "Lateral Controller (EXPERIMENTAL)",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color(0xFFF3F4F6),
+                                    modifier = Modifier.weight(1f),
+                                )
+                                HelpIconButton(lateralControllerHelp) { helpDialog = it }
+                            }
                             Text(
                                 text = "pid = stock angle PID. torque = openpilot LatControlTorque prototype (placeholder calibration, learns online). Restart KA2 service to apply.",
                                 style = MaterialTheme.typography.labelSmall,
@@ -1887,7 +1970,14 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
                         OutlinedButton(onClick = { repo.setNavLocationSource("phone") }) { Text("Use Phone GPS") }
                         // recovery path if the phone app died while it owned the nav source
                         OutlinedButton(onClick = { repo.setNavLocationSource("device") }) { Text("Use KA2 GPS") }
+                        HelpIconButton(navSourceHelp) { helpDialog = it }
+                    }
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                         OutlinedButton(onClick = { repo.remoteSupport() }) { Text("Remote Support") }
+                        HelpIconButton(remoteSupportHelp) { helpDialog = it }
                     }
                     Spacer(Modifier.height(8.dp))
                     val termsDone = dev.termsAccepted == true && dev.trainingCompleted == true
@@ -1996,12 +2086,18 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
                         }, enabled = isConnected) { Text("Reboot") }
                     }
                     Spacer(Modifier.height(8.dp))
-                    OutlinedButton(
-                        onClick = {
-                            confirmAction = "Clear engine / ADAS error codes (DTC)?" to { repo.clearDtc() }
-                        },
-                        enabled = isConnected && !dev.isOffroad && dev.standstill,
-                    ) { Text("Clear Car Error Codes (DTC)") }
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                confirmAction = "Clear engine / ADAS error codes (DTC)?" to { repo.clearDtc() }
+                            },
+                            enabled = isConnected && !dev.isOffroad && dev.standstill,
+                        ) { Text("Clear Car Error Codes (DTC)") }
+                        HelpIconButton(dtcHelp) { helpDialog = it }
+                    }
                     if (dev.isOffroad || !dev.standstill) {
                         Text(
                             "Turn on the vehicle ignition and keep it parked to clear error codes.",

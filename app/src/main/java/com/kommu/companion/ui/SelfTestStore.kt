@@ -69,12 +69,19 @@ internal fun buildTuneLine(dev: Ka2DeviceState): String =
         " lookahead=${dev.cornerLookahead.ifBlank { "?" }}" +
         " deltaUp=${dev.dngaSteerDeltaUp.ifBlank { "?" }}"
 
-/** The torqued sanity band floors at 1.75 with the [2.5, 2.5, 0.1] placeholder prior; flag a pinned learner. */
+// torqued sanity band = PERODUA_ALZA prior [1.75, 1.75, 0.12] +/- factor_sanity (0.3), override.toml
+internal const val LTP_FACTOR_MIN = 1.225
+internal const val LTP_FACTOR_MAX = 2.275
+
+/** The torqued sanity band clips the filtered factor to the prior +/- 30%; flag a learner pinned at either edge. */
 internal fun torquedPinWarning(diag: Ka2DiagState?): String? {
     val d = diag ?: return null
     if (d.ltpFactorRaw <= 0.0) return null
-    if (abs(d.ltpFactor - 1.75) < 0.02 && d.ltpFactorRaw < d.ltpFactor - 0.05) {
-        return "torqued pinned at the 1.75 floor (raw ${"%.2f".format(d.ltpFactorRaw)}) — lower the PERODUA_ALZA prior in override.toml"
+    if (abs(d.ltpFactor - LTP_FACTOR_MIN) < 0.02 && d.ltpFactorRaw < d.ltpFactor - 0.05) {
+        return "torqued pinned at the ${LTP_FACTOR_MIN} floor (raw ${"%.2f".format(d.ltpFactorRaw)}) — lower the PERODUA_ALZA prior in override.toml"
+    }
+    if (abs(d.ltpFactor - LTP_FACTOR_MAX) < 0.02 && d.ltpFactorRaw > d.ltpFactor + 0.05) {
+        return "torqued pinned at the ${LTP_FACTOR_MAX} ceiling (raw ${"%.2f".format(d.ltpFactorRaw)}) — raise the PERODUA_ALZA prior in override.toml"
     }
     return null
 }
@@ -84,7 +91,7 @@ internal data class VerifyItem(val id: String, val title: String, val hint: Stri
 
 internal val BUILD_VERIFY_ITEMS = listOf(
     VerifyItem("torque_ab", "LateralController torque A/B drive", "Set LateralController=torque + restart; drive sweepers ≥ 64 kph; compare angle error and |out| saturation vs pid"),
-    VerifyItem("torqued_pin", "torqued factor is not pinned at 1.75", "On the torque drive: ltp_factor close to 1.75 with a lower ltp_factor_raw means the placeholder prior needs lowering"),
+    VerifyItem("torqued_pin", "torqued factor is not pinned at the band edge", "On the torque drive: ltp_factor pinned at 1.23 (raw below) or 2.28 (raw above) means the PERODUA_ALZA prior in override.toml is off"),
     VerifyItem("lagd", "lagd lateralDelay fills", "Needs > 50 mph (80 kph) for 25 s: lat_delay_status=estimated and lat_delay_blocks > 0 (was unestimated / 0)"),
     VerifyItem("steer_pressed", "steeringPressed is driver-only", "steer_pressed stays low in turns (was ~25% self-triggered by EPS torque)"),
     VerifyItem("weave", "HighwaySmoothingLevel A/B", "Set 30 + restart, drive a ≥ 64 kph highway stretch: compare weave vs 0 while watching lat_sat"),
