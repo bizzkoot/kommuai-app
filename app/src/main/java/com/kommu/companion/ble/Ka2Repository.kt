@@ -149,6 +149,16 @@ data class Ka2DeviceState(
     // Default OFF on firmware (BOOL_DEFAULTS["MadsEnabled"] == "0")
     val madsEnabled: Boolean = false,
     val supportsMadsEnabled: Boolean = false,
+    // Highway weave smoothing (0 = off .. 100 = strongest)
+    val highwaySmoothingLevel: Int = 0,
+    val supportsHighwaySmoothingLevel: Boolean = false,
+    // Longitudinal feel: jerk % of stock (25..200, 100 = stock) and follow time s (0 = personality default)
+    val longJerkPct: Int = 100,
+    val longFollowTimeS: String = "0",
+    val supportsLongitudinalTuning: Boolean = false,
+    // Lateral controller: "pid" (stock angle PID) or "torque" (LatControlTorque prototype)
+    val lateralController: String = "pid",
+    val supportsLateralController: Boolean = false,
     val supportsGreenLightAlert: Boolean = false,
     val supportsLeadDepartingAlert: Boolean = false,
     val supportsSharpCurveAlert: Boolean = false,
@@ -770,6 +780,16 @@ class Ka2Repository(val ble: Ka2BleManager) {
             stopSignStopsEnabled = parseBoolParam(m["StopSignStopsEnabled"]) ?: prev.stopSignStopsEnabled,
             madsEnabled = parseBoolParam(m["MadsEnabled"]) ?: prev.madsEnabled,
             supportsMadsEnabled = prev.supportsMadsEnabled || m.containsKey("MadsEnabled"),
+            highwaySmoothingLevel = parseIntParam(m["HighwaySmoothingLevel"]) ?: prev.highwaySmoothingLevel,
+            supportsHighwaySmoothingLevel = prev.supportsHighwaySmoothingLevel || m.containsKey("HighwaySmoothingLevel"),
+            longJerkPct = parseIntParam(m["LongJerkPct"]) ?: prev.longJerkPct,
+            longFollowTimeS = (m["LongFollowTimeS"] as? String)
+                ?: (m["LongFollowTimeS"] as? Number)?.toString()
+                ?: prev.longFollowTimeS,
+            supportsLongitudinalTuning = prev.supportsLongitudinalTuning ||
+                m.containsKey("LongJerkPct") || m.containsKey("LongFollowTimeS"),
+            lateralController = (m["LateralController"] as? String) ?: prev.lateralController,
+            supportsLateralController = prev.supportsLateralController || m.containsKey("LateralController"),
             supportsGreenLightAlert = prev.supportsGreenLightAlert || m.containsKey("GreenLightAlert"),
             supportsLeadDepartingAlert = prev.supportsLeadDepartingAlert || m.containsKey("LeadDepartingAlert"),
             supportsSharpCurveAlert = prev.supportsSharpCurveAlert || m.containsKey("SharpCurveAlert"),

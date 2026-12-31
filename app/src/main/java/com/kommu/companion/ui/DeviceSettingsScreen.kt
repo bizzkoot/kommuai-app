@@ -1424,6 +1424,147 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
                     }
                     }
                     Spacer(Modifier.height(10.dp))
+                    // KA2 lateral/longitudinal tuning added 2026-12-31
+                    Surface(
+                        color = Color(0xFF0B2530).copy(alpha = 0.55f),
+                        shape = RoundedCornerShape(10.dp),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF38BDF8)),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(modifier = Modifier.padding(10.dp)) {
+                            // Highway weave smoothing
+                            Text(
+                                text = "Highway Weave Smoothing (HighwaySmoothingLevel)",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color(0xFFF3F4F6),
+                            )
+                            Text(
+                                text = "Blends steering curvature toward a slow baseline above 30-40 mph to damp small highway weave. 0 = off (default).",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(0xFF9CA3AF),
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                listOf("0" to "0 Off", "30" to "30 Light", "60" to "60 Med", "100" to "100 Max").forEach { (valStr, label) ->
+                                    val selected = dev.highwaySmoothingLevel == valStr.toInt()
+                                    val enabled = isConnected && dev.supportsHighwaySmoothingLevel
+                                    if (selected) {
+                                        Button(
+                                            onClick = { repo.saveConfig(mapOf("HighwaySmoothingLevel" to valStr)) },
+                                            enabled = enabled,
+                                            modifier = Modifier.weight(1f),
+                                        ) { Text(label, maxLines = 1, style = MaterialTheme.typography.labelSmall) }
+                                    } else {
+                                        OutlinedButton(
+                                            onClick = {
+                                                repo.saveConfig(mapOf("HighwaySmoothingLevel" to valStr))
+                                                pendingRebootLabel = "Highway Smoothing ($label)"
+                                            },
+                                            enabled = enabled,
+                                            modifier = Modifier.weight(1f),
+                                        ) { Text(label, maxLines = 1, style = MaterialTheme.typography.labelSmall) }
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.height(10.dp))
+                            // Longitudinal feel
+                            Text(
+                                text = "Longitudinal Feel (jerk + follow time)",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color(0xFFF3F4F6),
+                            )
+                            Text(
+                                text = "Jerk % scales the MPC jerk cost (100 = stock). Follow time 0 = personality default.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(0xFF9CA3AF),
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                listOf("100" to "100 Stock", "50" to "50 Soft", "150" to "150 Firm", "200" to "200 Max").forEach { (valStr, label) ->
+                                    val selected = dev.longJerkPct == valStr.toInt()
+                                    val enabled = isConnected && dev.supportsLongitudinalTuning
+                                    if (selected) {
+                                        Button(
+                                            onClick = { repo.saveConfig(mapOf("LongJerkPct" to valStr)) },
+                                            enabled = enabled,
+                                            modifier = Modifier.weight(1f),
+                                        ) { Text(label, maxLines = 1, style = MaterialTheme.typography.labelSmall) }
+                                    } else {
+                                        OutlinedButton(
+                                            onClick = {
+                                                repo.saveConfig(mapOf("LongJerkPct" to valStr))
+                                                pendingRebootLabel = "Longitudinal Jerk ($label)"
+                                            },
+                                            enabled = enabled,
+                                            modifier = Modifier.weight(1f),
+                                        ) { Text(label, maxLines = 1, style = MaterialTheme.typography.labelSmall) }
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                listOf("0" to "Auto", "1.25" to "1.25s", "1.45" to "1.45s", "1.75" to "1.75s").forEach { (valStr, label) ->
+                                    val selected = (dev.longFollowTimeS.toDoubleOrNull() ?: 0.0) == (valStr.toDoubleOrNull() ?: 0.0)
+                                    val enabled = isConnected && dev.supportsLongitudinalTuning
+                                    if (selected) {
+                                        Button(
+                                            onClick = { repo.saveConfig(mapOf("LongFollowTimeS" to valStr)) },
+                                            enabled = enabled,
+                                            modifier = Modifier.weight(1f),
+                                        ) { Text(label, maxLines = 1, style = MaterialTheme.typography.labelSmall) }
+                                    } else {
+                                        OutlinedButton(
+                                            onClick = {
+                                                repo.saveConfig(mapOf("LongFollowTimeS" to valStr))
+                                                pendingRebootLabel = "Follow Time ($label)"
+                                            },
+                                            enabled = enabled,
+                                            modifier = Modifier.weight(1f),
+                                        ) { Text(label, maxLines = 1, style = MaterialTheme.typography.labelSmall) }
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.height(10.dp))
+                            // Lateral controller prototype
+                            Text(
+                                text = "Lateral Controller (EXPERIMENTAL)",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color(0xFFF3F4F6),
+                            )
+                            Text(
+                                text = "pid = stock angle PID. torque = openpilot LatControlTorque prototype (placeholder calibration, learns online). Restart KA2 service to apply.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(0xFF9CA3AF),
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                listOf("pid" to "pid (stock)", "torque" to "torque (proto)").forEach { (valStr, label) ->
+                                    val selected = dev.lateralController.equals(valStr, ignoreCase = true)
+                                    val enabled = isConnected && dev.supportsLateralController
+                                    if (selected) {
+                                        Button(
+                                            onClick = { repo.saveConfig(mapOf("LateralController" to valStr)) },
+                                            enabled = enabled,
+                                            modifier = Modifier.weight(1f),
+                                        ) { Text(label, maxLines = 1, style = MaterialTheme.typography.labelSmall) }
+                                    } else {
+                                        OutlinedButton(
+                                            onClick = {
+                                                repo.saveConfig(mapOf("LateralController" to valStr))
+                                                pendingRebootLabel = "Lateral Controller ($label)"
+                                            },
+                                            enabled = enabled,
+                                            modifier = Modifier.weight(1f),
+                                        ) { Text(label, maxLines = 1, style = MaterialTheme.typography.labelSmall) }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
                     // Phase 1: FeaturesPackage chips (delimiter = ", ")
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
