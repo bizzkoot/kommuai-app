@@ -291,9 +291,9 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
     val useActionHeadHelp = OptionHelp(
         key = "UseActionHeadCurvature",
         title = "Lateral Curvature Source (EXPERIMENTAL)",
-        technical = "UseActionHeadCurvature = '0' (default): steering curvature is derived from the model plan at lat_action_t (plan yaw + orientation rate, with yaw-rate damping). '1': steering curvature comes from the openpilot 1.0 model's native action head — action[0,0] / max(2.5, v_ego)^2. Unchanged in both modes: desired acceleration (action[0,1]), Lateral Controller (pid/torque), DngaSteerDeltaUp, MADS, Speed Limit Controller, Stop Sign Stops and alerts. What changes when ON: the plan's yaw-rate damping term is not used; CornerLookahead only shifts the model's action_t input instead of moving the plan sample time (much smaller effect); DrivePathOffset's post-inference plan shift no longer changes steering curvature (the camera-warp shift still applies to both); v_ego is floored at 2.5 m/s in the division (speeds below 2.5 m/s use 2.5). modeld re-reads the setting about once a second, so the switch is live without a restart; CornerLookahead itself is still read at modeld start.",
-        beforeOff = "OFF (default): steering follows the plan-derived curvature.",
-        afterOn = "ON: steering follows the model's native action head (upstream 1.0 lateral command).",
+        technical = "Switches between plan-derived curvature (OFF) and the model's direct e2e steering output action[0,0] / max(2.5, v_ego)^2 (ON). Switching automatically saves your current lateral settings (Corner Lookahead, Steering Ramp Rate, Highway Weave Smoothing, and Lateral Controller) for the mode you are leaving, and restores your previously saved values for the mode you are entering — or loads defaults if none exist yet. Note: UseActionHeadCurvature switches live (~1 s), while Corner Lookahead and Lateral Controller apply after restarting the KA2 service.",
+        beforeOff = "OFF (default): Uses plan-derived curvature (PDC). Restores your saved PDC profile (defaults: Lookahead 0.0 s, Ramp Rate 3, Smoothing 0, PID).",
+        afterOn = "ON: Uses the model's direct action[0,0] curvature. Restores your saved action-head profile (defaults: Lookahead 0.0 s, Ramp Rate 3, Smoothing 0, Torque).",
     )
     val navSourceHelp = OptionHelp(
         key = "NavLocationSource",
@@ -1693,9 +1693,38 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
                                     checked = actionHeadEnabled,
                                     enabled = isConnected && dev.supportsUseActionHeadCurvature,
                                     onCheckedChange = { on ->
+                                        val prevPrefix = if (actionHeadEnabled) "lat_profile_action_" else "lat_profile_pdc_"
+                                        val nextPrefix = if (on) "lat_profile_action_" else "lat_profile_pdc_"
+                                        val editor = prefs.edit()
+                                        // Save current related lateral settings under the mode we are leaving
+                                        if (dev.cornerLookahead.isNotBlank()) {
+                                            editor.putString("${prevPrefix}corner_lookahead", dev.cornerLookahead)
+                                        }
+                                        if (dev.dngaSteerDeltaUp.isNotBlank()) {
+                                            editor.putString("${prevPrefix}dnga_steer_delta_up", dev.dngaSteerDeltaUp)
+                                        }
+                                        editor.putString("${prevPrefix}highway_smoothing", dev.highwaySmoothingLevel.toString())
+                                        editor.putString("${prevPrefix}lateral_controller", dev.lateralController.ifBlank { "pid" })
+                                        editor.putBoolean("use_action_head_curvature", on)
+                                        editor.apply()
+
+                                        // Restore previously saved settings for the mode we are entering (or defaults)
+                                        val targetLookahead = prefs.getString("${nextPrefix}corner_lookahead", "0.0") ?: "0.0"
+                                        val targetDeltaUp = prefs.getString("${nextPrefix}dnga_steer_delta_up", "3") ?: "3"
+                                        val targetSmoothing = prefs.getString("${nextPrefix}highway_smoothing", "0") ?: "0"
+                                        val defaultLatCtrl = if (on) "torque" else "pid"
+                                        val targetLatCtrl = prefs.getString("${nextPrefix}lateral_controller", defaultLatCtrl) ?: defaultLatCtrl
+
                                         actionHeadEnabled = on
-                                        prefs.edit().putBoolean("use_action_head_curvature", on).apply()
-                                        repo.saveConfig(mapOf("UseActionHeadCurvature" to if (on) "1" else "0"))
+                                        repo.saveConfig(
+                                            mapOf(
+                                                "UseActionHeadCurvature" to if (on) "1" else "0",
+                                                "CornerLookahead" to targetLookahead,
+                                                "DngaSteerDeltaUp" to targetDeltaUp,
+                                                "HighwaySmoothingLevel" to targetSmoothing,
+                                                "LateralController" to targetLatCtrl,
+                                            )
+                                        )
                                     },
                                 )
                             }
