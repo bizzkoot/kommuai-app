@@ -389,3 +389,4 @@
 - **App (`BackupRestoreSection.kt`):** `UseActionHeadCurvature` added to `KA2_PERSISTENT_BACKUP_KEYS`.
 - **Verified:** `gradle testDebugUnitTest assembleDebug --offline` → `BUILD SUCCESSFUL` (25 unit tests, 0 failures).
 - **Not verified:** no phone connected — the switch is compiled/type-checked only; it appears only once the KA2 reports the key (`71bae8d`+).
+- **Session 35 addendum (2027-01-01):** the switch now saves its own state (`kommu_nav` prefs key `use_action_head_curvature`, included in app backups) and recalls it on open — default off (plan-derived curvature) when unset; a device settings echo (`UseActionHeadCurvature` key) overwrites the local value once received. Help text rewritten to describe the full behaviour delta of `action[0,0]` and drops the dated incident history.

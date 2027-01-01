@@ -1,5 +1,6 @@
 package com.kommu.companion.ui
 
+import android.content.Context
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -21,6 +22,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -56,6 +58,21 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
     val bleError by repo.ble.lastError.collectAsState()
     val dev by repo.deviceState.collectAsState()
     val drive by repo.driveState.collectAsState()
+
+    // Reuses the nav prefs file so app-local toggle state is included in app backups.
+    val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences("kommu_nav", Context.MODE_PRIVATE) }
+    // Recall the last Lateral Curvature Source choice; default off (plan-derived curvature).
+    var actionHeadEnabled by remember {
+        mutableStateOf(prefs.getBoolean("use_action_head_curvature", false))
+    }
+    // Device echo wins once it reports the key (also picks up changes from another phone).
+    LaunchedEffect(dev.supportsUseActionHeadCurvature, dev.useActionHeadCurvature) {
+        if (dev.supportsUseActionHeadCurvature) {
+            actionHeadEnabled = dev.useActionHeadCurvature
+            prefs.edit().putBoolean("use_action_head_curvature", actionHeadEnabled).apply()
+        }
+    }
 
     val scope = rememberCoroutineScope()
     var expandedSection by remember { mutableStateOf("toggles") }
@@ -274,9 +291,9 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
     val useActionHeadHelp = OptionHelp(
         key = "UseActionHeadCurvature",
         title = "Lateral Curvature Source (EXPERIMENTAL)",
-        technical = "UseActionHeadCurvature = '0' (default) computes lateral curvature from the model plan at lat_action_t (PDC — what the KA2 steers by today). '1' uses the openpilot 1.0 model's native end-to-end action[0,0]/max(2.5, v_ego)^2. modeld re-reads it about once a second, so it switches live without a restart (CornerLookahead still only applies at modeld start).",
-        beforeOff = "OFF (default): steering follows the plan curvature — the proven baseline.",
-        afterOn = "ON: steering follows the model's native action head. This path caused straight-line weave on 2026-12-28 before the inner-loop fix — bench test first and start with CornerLookahead = 0.0.",
+        technical = "UseActionHeadCurvature = '0' (default): steering curvature is derived from the model plan at lat_action_t (plan yaw + orientation rate, with yaw-rate damping). '1': steering curvature comes from the openpilot 1.0 model's native action head — action[0,0] / max(2.5, v_ego)^2. Unchanged in both modes: desired acceleration (action[0,1]), Lateral Controller (pid/torque), DngaSteerDeltaUp, MADS, Speed Limit Controller, Stop Sign Stops and alerts. What changes when ON: the plan's yaw-rate damping term is not used; CornerLookahead only shifts the model's action_t input instead of moving the plan sample time (much smaller effect); DrivePathOffset's post-inference plan shift no longer changes steering curvature (the camera-warp shift still applies to both); v_ego is floored at 2.5 m/s in the division (speeds below 2.5 m/s use 2.5). modeld re-reads the setting about once a second, so the switch is live without a restart; CornerLookahead itself is still read at modeld start.",
+        beforeOff = "OFF (default): steering follows the plan-derived curvature.",
+        afterOn = "ON: steering follows the model's native action head (upstream 1.0 lateral command).",
     )
     val navSourceHelp = OptionHelp(
         key = "NavLocationSource",
@@ -1673,9 +1690,13 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
                             ) {
                                 Text("Use model action head (UseActionHeadCurvature)", modifier = Modifier.weight(1f))
                                 Switch(
-                                    checked = dev.useActionHeadCurvature,
+                                    checked = actionHeadEnabled,
                                     enabled = isConnected && dev.supportsUseActionHeadCurvature,
-                                    onCheckedChange = { repo.saveConfig(mapOf("UseActionHeadCurvature" to if (it) "1" else "0")) },
+                                    onCheckedChange = { on ->
+                                        actionHeadEnabled = on
+                                        prefs.edit().putBoolean("use_action_head_curvature", on).apply()
+                                        repo.saveConfig(mapOf("UseActionHeadCurvature" to if (on) "1" else "0"))
+                                    },
                                 )
                             }
                         }
