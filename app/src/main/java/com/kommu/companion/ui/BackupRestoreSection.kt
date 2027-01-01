@@ -41,6 +41,7 @@ val KA2_PERSISTENT_BACKUP_KEYS = listOf(
     "LongJerkPct",
     "LongFollowTimeS",
     "LateralController",
+    "UseActionHeadCurvature",
 )
 
 @Composable

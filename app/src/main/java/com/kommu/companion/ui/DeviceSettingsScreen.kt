@@ -271,6 +271,13 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
         beforeOff = "pid (stock): how openpilot steers today — it works out the steering-wheel angle it wants and holds it.",
         afterOn = "torque (proto): it instead pushes the wheel with a steering force and learns the car's response. DNGA only and unverified — keep pid unless you are bench testing.",
     )
+    val useActionHeadHelp = OptionHelp(
+        key = "UseActionHeadCurvature",
+        title = "Lateral Curvature Source (EXPERIMENTAL)",
+        technical = "UseActionHeadCurvature = '0' (default) computes lateral curvature from the model plan at lat_action_t (PDC — what the KA2 steers by today). '1' uses the openpilot 1.0 model's native end-to-end action[0,0]/max(2.5, v_ego)^2. modeld re-reads it about once a second, so it switches live without a restart (CornerLookahead still only applies at modeld start).",
+        beforeOff = "OFF (default): steering follows the plan curvature — the proven baseline.",
+        afterOn = "ON: steering follows the model's native action head. This path caused straight-line weave on 2026-12-28 before the inner-loop fix — bench test first and start with CornerLookahead = 0.0.",
+    )
     val navSourceHelp = OptionHelp(
         key = "NavLocationSource",
         title = "Navigation Location Source",
@@ -1644,6 +1651,32 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
                                         ) { Text(label, maxLines = 1, style = MaterialTheme.typography.labelSmall) }
                                     }
                                 }
+                            }
+                            Spacer(Modifier.height(10.dp))
+                            // Lateral curvature source (read by modeld ~1 Hz, no restart)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = "Lateral Curvature Source (EXPERIMENTAL)",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color(0xFFF3F4F6),
+                                    modifier = Modifier.weight(1f),
+                                )
+                                HelpIconButton(useActionHeadHelp) { helpDialog = it }
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 4.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text("Use model action head (UseActionHeadCurvature)", modifier = Modifier.weight(1f))
+                                Switch(
+                                    checked = dev.useActionHeadCurvature,
+                                    enabled = isConnected && dev.supportsUseActionHeadCurvature,
+                                    onCheckedChange = { repo.saveConfig(mapOf("UseActionHeadCurvature" to if (it) "1" else "0")) },
+                                )
                             }
                         }
                     }

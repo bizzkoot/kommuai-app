@@ -179,6 +179,9 @@ data class Ka2DeviceState(
     // Lateral controller: "pid" (stock angle PID) or "torque" (LatControlTorque prototype)
     val lateralController: String = "pid",
     val supportsLateralController: Boolean = false,
+    // Lateral curvature source: false = plan-derived (default), true = model action head
+    val useActionHeadCurvature: Boolean = false,
+    val supportsUseActionHeadCurvature: Boolean = false,
     val supportsGreenLightAlert: Boolean = false,
     val supportsLeadDepartingAlert: Boolean = false,
     val supportsSharpCurveAlert: Boolean = false,
@@ -810,6 +813,8 @@ class Ka2Repository(val ble: Ka2BleManager) {
                 m.containsKey("LongJerkPct") || m.containsKey("LongFollowTimeS"),
             lateralController = (m["LateralController"] as? String) ?: prev.lateralController,
             supportsLateralController = prev.supportsLateralController || m.containsKey("LateralController"),
+            useActionHeadCurvature = parseBoolParam(m["UseActionHeadCurvature"]) ?: prev.useActionHeadCurvature,
+            supportsUseActionHeadCurvature = prev.supportsUseActionHeadCurvature || m.containsKey("UseActionHeadCurvature"),
             supportsGreenLightAlert = prev.supportsGreenLightAlert || m.containsKey("GreenLightAlert"),
             supportsLeadDepartingAlert = prev.supportsLeadDepartingAlert || m.containsKey("LeadDepartingAlert"),
             supportsSharpCurveAlert = prev.supportsSharpCurveAlert || m.containsKey("SharpCurveAlert"),
