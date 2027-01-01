@@ -284,9 +284,9 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
     val lateralControllerHelp = OptionHelp(
         key = "LateralController",
         title = "Lateral Controller (EXPERIMENTAL)",
-        technical = "LateralController = 'pid' (stock angle PID) or 'torque' (openpilot LatControlTorque prototype). Only the DNGA car interface reads it, and it is read while the car params load — so it needs a KA2 service restart. Torque mode uses placeholder Perodua Alza calibration refined online by torqued.",
-        beforeOff = "pid (stock): how openpilot steers today — it works out the steering-wheel angle it wants and holds it.",
-        afterOn = "torque (proto): it instead pushes the wheel with a steering force and learns the car's response. DNGA only and unverified — keep pid unless you are bench testing.",
+        technical = "LateralController = 'pid' (stock angle PID) or 'torque' (openpilot LatControlTorque prototype). Only the DNGA car interface reads it, and it is read while the car params load — so it needs a KA2 service restart. Switching automatically saves your current Steering Ramp Rate and Highway Weave Smoothing for the controller you are leaving, and restores your previously saved values for the controller you are entering (defaults: Ramp Rate 3, Smoothing 0).",
+        beforeOff = "pid (stock): angle-based PID steering. Restores your saved PID ramp rate and smoothing (defaults: 3, 0).",
+        afterOn = "torque (proto): torque-based steering with online learning. Restores your saved Torque ramp rate and smoothing (defaults: 3, 0).",
     )
     val useActionHeadHelp = OptionHelp(
         key = "UseActionHeadCurvature",
@@ -1660,7 +1660,26 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
                                     } else {
                                         OutlinedButton(
                                             onClick = {
-                                                repo.saveConfig(mapOf("LateralController" to valStr))
+                                                val prevCtrl = dev.lateralController.ifBlank { "pid" }.lowercase()
+                                                val nextCtrl = valStr.lowercase()
+                                                val prevPrefix = "lat_ctrl_${prevCtrl}_"
+                                                val nextPrefix = "lat_ctrl_${nextCtrl}_"
+                                                val editor = prefs.edit()
+                                                if (dev.dngaSteerDeltaUp.isNotBlank()) {
+                                                    editor.putString("${prevPrefix}dnga_steer_delta_up", dev.dngaSteerDeltaUp)
+                                                }
+                                                editor.putString("${prevPrefix}highway_smoothing", dev.highwaySmoothingLevel.toString())
+                                                editor.apply()
+
+                                                val targetDeltaUp = prefs.getString("${nextPrefix}dnga_steer_delta_up", "3") ?: "3"
+                                                val targetSmoothing = prefs.getString("${nextPrefix}highway_smoothing", "0") ?: "0"
+                                                repo.saveConfig(
+                                                    mapOf(
+                                                        "LateralController" to valStr,
+                                                        "DngaSteerDeltaUp" to targetDeltaUp,
+                                                        "HighwaySmoothingLevel" to targetSmoothing,
+                                                    )
+                                                )
                                                 pendingRebootLabel = "Lateral Controller ($label)"
                                             },
                                             enabled = enabled,
