@@ -274,7 +274,7 @@ class Ka2BleManager(private val context: Context) {
         disconnectInternal(isManual = true)
     }
 
-    private fun hasBlePermission(): Boolean {
+    fun hasBlePermission(): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return true
         return ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) ==
             PackageManager.PERMISSION_GRANTED &&

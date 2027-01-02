@@ -36,17 +36,14 @@ class MainActivity : ComponentActivity() {
 
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
-    ) { grants ->
-        if (grants[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
-            grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true
-        ) {
-            startLocationService()
-        }
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
-            grants[Manifest.permission.BLUETOOTH_CONNECT] == true
-        ) {
-            (application as KommuCompanionApp).bleManager.autoConnectLastDevice()
-        }
+    ) { _ ->
+        // Re-check the real grant state instead of the result map: the map only carries the
+        // permissions that were actually requested, so after an app update that adds one new
+        // permission (POST_NOTIFICATIONS on Android 13+) the BLE/location keys are absent and
+        // auto-connect + the GPS service were silently skipped.
+        val app = application as KommuCompanionApp
+        if (hasLocationPermission()) startLocationService()
+        if (app.bleManager.hasBlePermission()) app.bleManager.autoConnectLastDevice()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -186,12 +183,16 @@ class MainActivity : ComponentActivity() {
         }
 
         if (needed.isEmpty()) {
-            startLocationService()
+            if (hasLocationPermission()) startLocationService()
             (application as KommuCompanionApp).bleManager.autoConnectLastDevice()
         } else {
             permissionLauncher.launch(needed.toTypedArray())
         }
     }
+
+    private fun hasLocationPermission(): Boolean =
+        ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+            ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
 
     private fun startLocationService() {
         val intent = Intent(this, NavForegroundService::class.java)
