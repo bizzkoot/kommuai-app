@@ -2,7 +2,7 @@
 
 **Target Device:** KommuAssist 2 (KA2) running `bukapilot` (`10.1.2` / `pre_release_2`)  
 **Tech Stack:** Native Android — Kotlin + Jetpack Compose + Material 3  
-**Project Location:** `/Users/muhammadfaiz/CustomAPP/kommuai-app`  
+**Project Location:** `/path/to/kommuai-app`  
 **Build Environment:** MacBook (OpenJDK 21, Gradle, Android SDK `android-35` / `build-tools 35.0.0`, no USB KA2 connection required to build)
 
 ---
@@ -28,8 +28,8 @@
 - [x] `CHANNEL_VIDEO` (`0x03`) clip listing + thumbnails + Wi-Fi hotspot HTTP client (`/video/download/<id>?token=...`) + `driveLogReq` / `driveLogResp` KA2 `qlog` map trace & engagement % sync.
 
 ### Part 5 — APK Build & Off-Road KA2 Verification
-- [ ] Build debug APK (`./gradlew assembleDebug`) on MacBook.
-- [ ] Install on Android phone and test off-road with KA2 (BLE connect, toggles, Malaysia search/route, TTS, `navRoadMatch`).
+- [x] Build debug APK (`gradle assembleDebug`) on MacBook.
+- [x] Install on Android phone and test off-road with KA2 (BLE connect, toggles, Malaysia search/route, TTS, `navRoadMatch`).
 
 ---
 
@@ -51,7 +51,7 @@
   - Live panda/pedal fields (firmware `3fdaf428b` / `237550f5c`): `controlsAllowed` (bool), `pandaFaults` (int), `safetyTxBlocked` (int), `gasPressed` (bool), `brakePressed` (bool).
 - **Diagnostics + self-test commands (firmware `3fdaf428b`, device tree ≥ `d1c6b2409`):**
   - `CHANNEL_SETTINGS` carries a `diag` dict: `commit`, `dirty`, `pandaFw`, `pandaFaults` (int count), `pandaFaultStatus` (str), `safetyMode` (str; `"dnga"` onroad, `"19"`/`noOutput` car off), `txBlocked` (int), `controlsAllowed` (bool), `heartbeatLost` (bool), `modelBackend` (`rknn`/`tinygrad`/`tinygrad_fallback`), `modelSha` (hex), `modelLoadSeconds` (float), `latestRoute` (str). Absent on older firmware → app hides/greys the diag-dependent self-tests.
-  - Commands on the `sendSettings` path: `{"msgType": "runStopAnalysis"}` → `stopAnalysisResult` (text) in the next settings messages for ~5 s; `{"msgType": "readOsmState"}` → `osmState` (dict) likewise. `ka2_osm_state` JSON (`/data/params/ka2_osm_state.json`) also holds `appliedCapKph` + `active` (device-side only).
+  - Commands on the `sendSettings` path: `{"msgType": "runStopAnalysis"}` → `stopAnalysisResult` (text) in the next settings messages for ~5 s (the app surfaces this on the Test tab). `readOsmState` / `osmState` exist on firmware only — the app does not send or parse them. `ka2_osm_state` JSON (`/data/params/ka2_osm_state.json`) also holds `appliedCapKph` + `active` (device-side only).
   - Firmware MADS: `EventName.brakePressedOverride @111` (`OVERRIDE_LONGITUDINAL`) with an empty alert, so it never appears in `eventHistory` (`appbridged._update_event_history()` only records non-empty `alertText2`). The app infers the MADS-braking badge from `enabled && brakePressed && MadsEnabled`.
   - Minimum firmware per feature: `5eb113878` (`MadsEnabled`), `84c8e8d59` (speed-cap keys), `3fdaf428b` (diag + self-test commands), current deployed tree `d1c6b2409`.
 - **BLE Auth limits:** only one stream at a time — `curPage` switches between `CHANNEL_SETTINGS` (3 Hz) and `CHANNEL_VISUALISATION`; the self-test screen temporarily switches to visualisation for the 12–15 s pedal/speed-cap watches.
@@ -63,9 +63,9 @@
 ### Session 1 — 2026-12-18
 - **Done:**
   - Verified `bukapilot` `appbridged.py`, `ble_helper.py`, `nav_route_transfer.py`, and `video_http_server.py`.
-  - Created Kotlin + Jetpack Compose project `/Users/muhammadfaiz/CustomAPP/kommuai-app`.
+  - Created Kotlin + Jetpack Compose project `/path/to/kommuai-app`.
   - Implemented Parts 1–3 (BLE Nordic UART + MessagePack bridge, Device/Settings/Drive HUD, Free Malaysia OSM map/search/routing, Phone GPS foreground service, EN/BM TTS + voice search).
-  - Built debug APK (`gradle -p /Users/muhammadfaiz/CustomAPP/kommuai-app assembleDebug`) — `BUILD SUCCESSFUL` (`app/build/outputs/apk/debug/app-debug.apk`).
+  - Built debug APK (`gradle -p /path/to/kommuai-app assembleDebug`) — `BUILD SUCCESSFUL` (`app/build/outputs/apk/debug/app-debug.apk`).
   - Installed `app-debug.apk` on user's Android phone and connected wirelessly via ADB (`192.168.1.246:46737`).
   - Verified live KA2 BLE connection (`1161057613bfdeb8`, `10.1.1-release`, `Perodua Alza 2022-26`), live Malaysia OSM search + OSRM routing (`KLCC`), and live `CHANNEL_VISUALISATION` telemetry.
   - Added KA2 BLE auto-reconnect (`last_ka2_address`), directional car arrow puck, 3D/2D tilt + Recenter GPS, OSRM junction lane guidance bar (centered) + `58 dp` turn icon + `‹` `›` step preview, auto-hide search bar during navigation + bottom ETA trip bar, Home/Work/Favs with interactive pin-drag preview & update, Light/Dark/Satellite map styles, Malaysian `Lot PT` address normalizer, full grouped `CHANNEL_SETTINGS` UI with `ⓘ`/long-press tooltips, visual `0.05 m` Drive Path Offset track, GitHub branch fetcher (sorted newest-first), Anti-Brick Safety Gate, Reboot/LED guide, and live Drive Filtered Road View (`p`, `l1..l4`, `r1..r2`, `o`, `t`).
@@ -299,7 +299,7 @@
 - **Firmware (`op10_pre_release_2`):** restored `DrivePathOffset` in openpilot 1.0 modeld using the existing `get_warp_matrix(..., x_offset_pix=...)` path, including the KA2 `-30 px` camera crop baseline; modeld now re-reads `DrivePathOffset` at ~1 Hz so changes apply live while driving without a restart, and `apply_parallel_output_shift` shifts published plan/lane lines.
 - **App:** added **Lane Hug ◀ Left / Center / Right ▶** quick buttons in the Drive panel (`DriveHudScreen`, ±0.05 m steps) backed by `DrivePathOffset`; added `supportsDrivePathOffset` capability detection.
 - **Compatibility cleanup:** hide the legacy `ConditionalExperimentalMode` quick chip/settings row when the connected firmware no longer advertises it (openpilot 1.0 Autospeed), and clear stale toggle state on reconnect.
-- **Build/test:** `gradle -p /Users/muhammadfaiz/CustomAPP/kommuai-app testDebugUnitTest assembleDebug --offline` → `BUILD SUCCESSFUL`.
+- **Build/test:** `gradle -p /path/to/kommuai-app testDebugUnitTest assembleDebug --offline` → `BUILD SUCCESSFUL`.
 
 ### Session 25 — 2026-12-24 — Phases 1–6 Implementation (`op10` + StarPilot-Inspired Plan)
 - **Docs added:** `docs/OP10_COMPANION_REVIEW.md`, `docs/STARPILOT_FEATURE_ANALYSIS.md`, `docs/INTEGRATION_MASTER_PLAN.md` (explicitly excluding Sentry Mode and Model Manager).
@@ -310,19 +310,19 @@
   - Phase 1/2/3A/6 UI (`Ka2Repository.kt`, `DriveHudScreen.kt`, `DeviceSettingsScreen.kt`, `BackupRestoreSection.kt`): `eventHistory` sheet, `personality` badge, `alertSize` banner scaling, camera height `h`, `lastNavPosition`, collapsible `navControl` debug strip, `FeaturesPackage` chips, `tncAccepted` button, Settings Search + Drive Profile Presets, and capability-gated Phase 2 & 6 controls.
   - Phase 3B/3C (`SteerLimitAlert.kt`, `MalaysiaOsmClient.kt`, `NavCoordinator.kt`, `SteerLimitAlertTest.kt`): `SteerAlertSensitivity` presets (`1.2` / `1.5` / `1.9 m/s²`, hard cap `2.4 m/s²`), `parseOsmMaxSpeedKph`, non-blocking 4s Overpass `fetchSpeedLimitKph`, unit tests.
   - Phase 4 & 5 (`ui/VideoReplayScreen.kt`, `auto/KommuCarAppService.kt`, `auto/KommuCarSession.kt`, `auto/KommuNavScreen.kt`, `res/xml/automotive_app_desc.xml`): Media3 ExoPlayer UI Replay with `±1 s` sync nudge + StarPort-lite Android Auto `CarAppService` (`NavigationTemplate`). Wired `media3` + `androidx.car.app` in `app/build.gradle.kts` and `AndroidManifest.xml`.
-- **Verified:** `gradle -p /Users/muhammadfaiz/CustomAPP/kommuai-app testDebugUnitTest assembleDebug` → `BUILD SUCCESSFUL in 21s` (41 tasks, 0 errors).
+- **Verified:** `gradle -p /path/to/kommuai-app testDebugUnitTest assembleDebug` → `BUILD SUCCESSFUL in 21s` (41 tasks, 0 errors).
 
 ### Session 26 — 2026-12-25 — DNGA DTC Reset Button + openpilot 1.0 Lead Fix
 - **Lead car display fixed:** openpilot 1.0 renamed `radarState.LeadData.status` to `present`; KA2 appbridged was reading `status` and silently failing, so the Drive HUD never showed a lead vehicle. `extract_lead` now reads `present` (fallback `status`).
 - **Clear Car Error Codes (DTC):** new parked-only button in Device Settings (`Clear Car Error Codes (DTC)`, confirm dialog) calls `clearDtc()` → KA2 `dtcReset`. KA2 rejects offroad/moving/engaged requests and streams `dtcResetError`; card broadcasts the DNGA `0x7DF` DTC clear frame for 2 s once queued. App parses `dtcResetError` / `supportsDtcReset`.
-- **Verified:** `gradle -p /Users/muhammadfaiz/CustomAPP/kommuai-app testDebugUnitTest assembleDebug --offline` → `BUILD SUCCESSFUL`; APK at `app/build/outputs/apk/debug/app-debug.apk`.
+- **Verified:** `gradle -p /path/to/kommuai-app testDebugUnitTest assembleDebug --offline` → `BUILD SUCCESSFUL`; APK at `app/build/outputs/apk/debug/app-debug.apk`.
 - **Firmware side:** `op10_pre_release_2_release` `6bf064f94` on KA2 includes the checksum, lead, DTC-reset and updater fixes.
 
 ### Session 27 — 2026-12-25 — Drive HUD Low-Confidence Lane Line Fade
 - **Root cause (KA2 `op10_pre_release_2_release` test drive):** on sharp/low-marking bends the 1.0 model's lane-line head returns near-straight fallback geometry with `laneLineProbs ≈ 0.00–0.02` while the e2e path/road edges still corner. The Drive HUD forced every lane line to a minimum `0.12` alpha, so those priors rendered as visible straight lanes next to the cornering blue path. RKNN modeld itself is healthy (20 Hz, 0 dropped frames, ~33 ms exec); same pattern appears in 10.1.2 and 1.0-tinygrad logs.
 - **App (`DriveHudScreen.kt`):** added `laneLineAlpha(prob)` — lane lines below `0.15` probability are now hidden (previously `coerceIn(0.12, 1.0)`); confident lanes still fade with probability at `prob * 0.9`. Blue path ribbon untouched.
 - **Test:** `app/src/test/java/com/kommu/companion/ui/LaneLineAlphaTest.kt` (low-prob hidden, proportional alpha/clamp).
-- **Verified:** `gradle -p /Users/muhammadfaiz/CustomAPP/kommuai-app testDebugUnitTest assembleDebug` → `BUILD SUCCESSFUL`; `LaneLineAlphaTest` 2/2, `SteerLimitAlertTest` 8/8 passed; APK rebuilt at `app/build/outputs/apk/debug/app-debug.apk`.
+- **Verified:** `gradle -p /path/to/kommuai-app testDebugUnitTest assembleDebug` → `BUILD SUCCESSFUL`; `LaneLineAlphaTest` 2/2, `SteerLimitAlertTest` 8/8 passed; APK rebuilt at `app/build/outputs/apk/debug/app-debug.apk`.
 - **Firmware:** no change this session — Option B stays (brand-based `steerSaturationThreshold` fallback already deployed); Option A capnp schema restore deferred (needs on-device scons/capnp rebuild on KA2's 3.6 GiB RAM / limited `/data`).
 
 ### Session 28 — 2026-12-25 — BLE Auto-Reconnect on Bluetooth Toggle + Saved-Device History Banner
@@ -399,3 +399,54 @@
 - **App:** `BackupRestoreSection.kt` key list + `SelfTestStore.buildTuneLine` (`lca=on/off`).
 - **Verified:** `gradle testDebugUnitTest assembleDebug` → `BUILD SUCCESSFUL` (SelfTestReportTest updated for the new `lca=` suffix). APK built (62.5 MB), not installed (no phone/emulator attached).
 - **Not verified:** the toggle has not been exercised over BLE against the real KA2, and the assist itself has never been active on road.
+
+### Session 37 — 2027-01-02 — agy audit fixes (app + op10 firmware)
+- **Why:** an `agy` (gemini-4-hydrogen-high) read-only audit of the app against the running firmware (`kommuai-rel` `79059d3`, `op10_pre_release_2_release`) found one critical, five high and a set of medium drift/bug findings. Full report: `/tmp/agy_audit_report.md`.
+- **Firmware (`kommuai-op10` + `kommuai-rel`, identical patches, no commit):**
+  - `appbridged.py` `case 'ssh'`: only `params.put("GithubSshKeys", …)` when the app actually sent `keys`; putting `None` raised `TypeError` inside `Params.python2cpp` and aborted the rest of the settings message.
+  - `appbridged.py` `send_settings_message`: new `sett['live']` block (`controlsAllowed`, `pandaFaults`, `safetyTxBlocked`, `gasPressed`, `brakePressed`, `vEgoKph`, `dmCand`) so the Test tab keeps updating on the settings channel (`curPage` allows one stream only).
+  - `drive_log_summary.py`: points are now `[lat, lon, engaged, timestampMs, speedKph]` and the cache filename moved to `<driveId>.v2.json` so old 3-field caches are rebuilt; the replay overlay gets real speed/engagement.
+- **Branch sync:** `kommuai-op10` (`op10_pre_release_2`) was 40 commits behind the release branch with unrelated history; reset to `op10_pre_release_2_release` (`79059d3`) so both trees are identical. Old tip `1847b342b` is kept at `archive/op10_pre_release_2-pre-sync-20270102`; the two local docs (`docs/op10_openpilot_1_0_audit.md`, `docs/op10_fork_feature_reference.md`) were restored as untracked files.
+- **App (`Ka2Repository.kt`):** `setToggle` / `saveConfig` mirror values into `_deviceState` (fixes the Drive HUD chips that never flipped back and the Lane Hug arc resetting to 0.00 on tab switch); `diag["dirty"]` parsed as a bool; `lastNavPosition` reads `horizontalAccuracyM` + `hasFix`; `navControl.overrides` built from the three override booleans; omitted pedal/panda fields now clear; `videoError` closes the transfer card and `videoKeepalive` updates `videoDlValid`; `closeVideoDrive` drops thumbnails; `driveLogResp` parses per-point timestamp + speed; `sendRouteFailure` added.
+- **App (`Ka2BleManager.kt` / `BleChunker.kt`):** permission guards in `startScan`/`connect`; write queue keeps the head packet and retries after 20 ms instead of recursing; payloads over `255 * 240` bytes rejected before chunking; reconnect loop no longer cancelled by its own first attempt, backoff 5→30 s with 12 attempts; `close()` delayed 300 ms after `disconnect()`.
+- **App (UI):** `LogsScreen` MapView lifecycle (`onPause`/`onStop`/`onDestroy`) and in-app clip replay via `VideoReplayScreen` (no more `file://` + `ACTION_VIEW` on API 26–28), HTTP connection closed; `SelfTestScreen` stops switching channels and gains a stop-event analysis button; `DeviceSettingsScreen` reboot prompt hoisted out of the lazy list, live-reloaded tune keys no longer prompt, `UseActionHeadCurvature` does, updater origin switched only after the safety gate, buttons disabled while disconnected, GPS readout respects `hasFix`.
+- **App (services/stores):** coarse-location start, `startForeground` `SecurityException` guard, `POST_NOTIFICATIONS`; Android Auto host allowlist + channel/nav/GPS init when MainActivity is closed; backup restore refreshes in-memory BLE/nav/drive-log state; `DriveLogStore.deleteTrip` synchronized; KA2 route requests cancel the previous job and fail fast with `route_unavailable`.
+- **Docs:** `CHANGELOG.md` [Unreleased] Fixed/Changed, `README.md` firmware-compatibility list, `AboutSection.kt` wording, `AGENTS.md` channel/diag/path notes, `PROGRESS.md` local paths removed and Part 5 boxes ticked.
+- **Verified:** `gradle testDebugUnitTest assembleDebug` → `BUILD SUCCESSFUL`; `Ka2FrameParseTest` 9/9 (3 new: dirty bool, GPS field names, navControl overrides); both firmware trees pass `python3 -m py_compile`.
+- **Not verified:** nothing was installed or driven over BLE — no phone/KA2 in this session; the firmware changes are not committed and no release branch was rebuilt, so the KA2 still runs `79059d3` without the `live` block (the Test tab degrades to frozen live fields until the next release build).
+
+### Session 37 addendum — 2027-01-02 — second audit pass (agy, gemini-helium-low via antigravity MCP)
+- **Why:** a follow-up `agy` pass verified the first round (15 findings VERIFIED-FIXED) and raised 3 partial fixes + 2 new mediums + 2 lows. Report summary: `/tmp/agy_audit_report2_summary.md`.
+- **`Ka2Repository.kt`:** `sendSettings` / `sendSettingsPayload` now return `Boolean`; `setToggle` / `saveConfig` only mirror into `_deviceState` when the write actually went out (previously a tap while BLE was down still flipped the UI).
+- **`Ka2BleManager.kt`:** write queue switched from `ConcurrentLinkedQueue` peek/poll to an `ArrayDeque` owned by the synchronized helpers; the head packet is removed before writing and re-inserted on failure (`removeFirst` / `addFirst`), so the ordering no longer depends on `onCharacteristicWrite` not firing inside `writeCharacteristic`; the 20 ms retry job is tracked and cancelled/reset on `disconnectInternal`.
+- **Segment start times:** `drive_log_summary.py` now emits `segmentStartsMs` (first GPS timestamp per realdata segment); `DriveLogEntry.segmentStartsMs` parses/persists it (`segStarts` in `drive_logs.json`) and `LogsScreen` uses it for the replay anchor, falling back to the old `startTimeMs + segment * 60 s`.
+- **Not a bug after checking:** `hosts_allowlist_sample` (androidx.car.app 1.4.0) contains the real `com.google.android.projection.gearhead` and `com.google.android.apps.automotive.templates.host` signatures, so it is valid for release builds — commented in `KommuCarAppService.kt`, no behaviour change.
+- **Left as-is:** firmware `readOsmState` / `osmState` remain unused firmware-only helpers.
+- **Verified:** `gradle testDebugUnitTest assembleDebug` → `BUILD SUCCESSFUL` (28 unit tests, 0 failures); both firmware trees pass `py_compile` and stay byte-identical.
+- **Not verified:** nothing installed or BLE-tested this session.
+- **Addendum 2 (2027-01-02):** background GPS battery fix (user choice: "tiered GPS while service runs"). `NavForegroundService` keeps two `LocationRequest`s — `fastRequest` (HIGH_ACCURACY, 1 s, min 500 ms) and `idleRequest` (BALANCED_POWER, 5 s, min 3 s, 10 m displacement) — and switches via a `combine` of `navCoordinator.uiState.activeRoute`, KA2 `ble.status` and fresh `driveState` (`enabled` or `vEgoKph >= 4` within 5 s). Service lifecycle unchanged (still runs until Exit). Verified: `gradle testDebugUnitTest assembleDebug` → BUILD SUCCESSFUL, APK rebuilt.
+
+### Session 38 — 2027-01-02 — KA2 has no GPS; removed the KA2-GPS source toggle
+- **Decision:** the user asked whether KA2 could be the primary GNSS source instead of the phone. Bench check over SSH settled it: KA2 has **no usable GPS**.
+  - `process_config.py:116` enables `qcomgpsd` on KA2 (only GPS publisher); it reads Qualcomm modem diag.
+  - The modem is a **Quectel EC25 LTE** (2c7c:0125) exposing 4× `option` + 1× `qmi_wwan` — **no diag interface, `/dev/diag` missing**; running `qcomgpsd` by hand prints `waiting for modem to come up`.
+  - `ubloxd`/`pigeond` are COMMA_HARDWARE-only; the panda reports no `gpsLocationExternal`.
+  - Last 8 qlogs of today's onroad session (03:20) and 5 sampled qlogs from the 2026-12-31 drive: **0** `gpsLocation` / `gpsLocationExternal` events.
+  - So `lastNavPosition` is never sent, `NavLocationSource=device` is a dead state (already noted in the session-30 notes), and the manual "Use KA2 GPS" button could only break navigation (it clears `NavRouteData` + sets reroute).
+- **App (`DeviceSettingsScreen.kt`):** removed the `Use Phone GPS` / `Use KA2 GPS` button row and its `navSourceHelp` tooltip; dropped "location source" from the System search keywords and the `Use Phone GPS` sentence from the system guide; KA2 GPS readout now says `KA2 GPS: not reporting` instead of `waiting for fix`.
+- **App (`Ka2Repository.kt`):** `setNavLocationSource("phone")` stays (NavCoordinator pins it at `startNavigation` / `adoptKa2Stop`), with a comment explaining why there is no UI toggle.
+- **Docs:** `CHANGELOG.md` [Unreleased] gains a `Removed` section for the toggle and the tooltip bullet no longer lists the location source.
+- **Verified:** `gradle testDebugUnitTest assembleDebug` → BUILD SUCCESSFUL; APK rebuilt.
+- **Not verified:** nothing installed; the alternative (making the EC25 GNSS work via AT+QGPS / QMI LOC, which would need a SIM or a different modem) was not attempted.
+
+### Session 39 — 2027-01-02 — KA2 modem GNSS enabled (firmware patch + bench)
+- **Why:** after the Session 38 finding that KA2 never reports a GPS fix, a bench test located the two blockers: `/dev/modem_at0` (the AT port `qcomgpsd` waits for) is never created on KA2, and ModemManager holds the EC25 primary AT port (`ttyUSB2`, open → `EBUSY`). The modem's secondary AT interface (`ttyUSB3`, `bInterfaceNumber 03`) is free.
+- **Bench results:** with `/dev/modem_at0 -> ttyUSB3`, `qcomgpsd` logs `quectel setup done` (the diag `DIAG_NV_WRITE_F` NV write + OEMDRE control do **not** fail on the EC25), `AT+QGPS?` → `+QGPS: 1`, `qcomGnss` streams ~3/s, `gpsLocation` stays 0 indoors, `$GPGSV` shows 10–16 satellites in view (antenna present, no lock indoors). Cleanup (`SIGTERM`) → `quectel cleanup done`. ModemManager stays happy with the secondary AT ignored.
+- **Firmware (`kommuai-rel` + `kommuai-op10`, identical, uncommitted):**
+  - `openpilot/system/qcomgpsd/qcomgpsd.py`: `find_at_port()` falls back to the Quectel secondary AT interface via sysfs when `/dev/modem_at0` is missing (uses `ENV{ID_USB_VENDOR_ID}`-equivalent attrs: `idVendor 2c7c`, `bInterfaceNumber 03`); `wait_for_modem()` resolves it and logs `modem AT port: …`; `gnss_power_gpio()` skips the comma `GPIO.GNSS_PWR_EN` pin on KA2.
+  - `openpilot/system/manager/process_config.py`: `qcomgps()` returns True on KA2 even offroad, so GNSS is warm before the drive (device still shuts down offroad as usual).
+  - `launch_chffrplus.sh`: on KA2 installs `/etc/udev/rules.d/99-ka2-modem-at.rules` (`ACTION=="add|change", SUBSYSTEM=="tty", ENV{ID_USB_VENDOR_ID}=="2c7c", ENV{ID_USB_INTERFACE_NUM}=="03", SYMLINK+="modem_at0", ENV{ID_MM_PORT_IGNORE}="1"`) plus a direct sysfs symlink fallback for fast boots. (First attempt used `ATTRS{idVendor}`+`ATTRS{bInterfaceNumber}`, which never matches: udev needs both `ATTRS` in the same parent device; the `ENV{}` form from `ID_USB_*` works — verified with `udevadm test`.)
+- **Device state left behind:** the udev rule **is installed on this KA2** (so the currently installed release finds `/dev/modem_at0` on the next drive), `/dev/modem_at0 -> ttyUSB3`, `AT+QGPS` off (`0`), outport `none`, qcomgpsd not running offroad, ModemManager running with the modem present. `/tmp` bench files removed.
+- **Verified:** `python3 -m py_compile` on both firmware trees, `bash -n launch_chffrplus.sh`, patched `qcomgpsd.py` run directly on the KA2 (without `/dev/modem_at0`) → `modem AT port: /dev/ttyUSB3`, `quectel setup done`, `qcomGnss` 24 msgs / 8 s, clean shutdown with no GPIO noise. Both firmware trees byte-identical.
+- **Next drive check:** `ssh ka2 'zstdcat /data/log/swaglog.* 2>/dev/null | grep -iE "quectel|modem AT" | tail'` → expect `modem AT port: …`, `quectel setup done`; `mmcli -m 0 --command="AT+QGPS?"` → `+QGPS: 1`; after the drive count `gpsLocation` in the newest rlog; app Device → System shows `KA2 GPS: lat, lon (±Xm)` once a fix exists.
+- **Not verified:** no satellite fix yet (bench indoors), no drive test; firmware changes are uncommitted and the installed release on KA2 is still `79059d3` (so `qcomgpsd` there starts only onroad and relies on the udev rule).
