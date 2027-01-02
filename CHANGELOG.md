@@ -7,6 +7,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ## [Unreleased]
 
 ### Added
+- **KA2 alert & OSM speed-limit toggles:** Device Settings rows for `GreenLightAlert`, `LeadDepartingAlert`, `SharpCurveAlert`, `StopSignStopsEnabled` and `SpeedLimitControllerEnabled` plus a speed-limit offset chip row (-5 / 0 / +5 / +10), each with a `ⓘ` guide, hidden unless the connected firmware advertises the key; written via `saveConfig` (KA2 fork JSON store) and listed in the backup key summary.
+- **Lane Centering Assist (LCA) toggle:** `LaneCenteringAssist` switch (default OFF, hidden when the firmware doesn't advertise it) with a full technical/before/after guide, included in `ka2_lat_tune` backup/restore.
+- **Lateral Curvature Source toggle (`UseActionHeadCurvature`):** experimental switch that picks action-head curvature over plan-derived curvature for the lateral controller, live-applied via `saveConfig`.
+- **Per-mode lateral profile recall:** toggling `UseActionHeadCurvature` saves `CornerLookahead`, `DngaSteerDeltaUp`, `HighwaySmoothingLevel` and `LateralController` under the mode being left and restores that mode's profile (or safe defaults) on return, sent in one `saveConfig` call.
+- **Per-controller lateral profile recall:** toggling `LateralController` saves `DngaSteerDeltaUp` and `HighwaySmoothingLevel` under the controller being left and restores its saved ramp rate and smoothing on return.
+- **ExperimentalMode toggle** shown when the connected firmware advertises `ExperimentalMode` in the settings snapshot.
 - **Tooltips for the remaining Device Settings controls:** `ⓘ` guides now cover **Drive Profile Presets**, `HighwaySmoothingLevel` (highway weave smoothing), `LongJerkPct` / `LongFollowTimeS` (longitudinal feel), `LateralController` (pid vs torque, DNGA-only, needs restart), the navigation location source (phone vs KA2 GPS), **Remote Support** and **Clear Car Error Codes (DTC)**; the System & Maintenance guide now also lists Reboot, and the settings search matches these controls by name.
 - **Test tab shows lateral learner telemetry:** device snapshot now also lists the active lateral controller state, angle error, saturation / `steeringPressed` / authority-limit flags, `torqued` (`ltp_factor` filtered vs raw, friction, offset, cal %), `lagd` (`lat_delay`, status, valid blocks) and `paramsd` (`steerRatio`, `stiffnessFactor`, `angleOffsetDeg`), plus a warning when `torqued` is pinned at the sanity-band edge (1.225 floor / 2.275 ceiling for the [1.75, 1.75, 0.12] seed). The current `ka2_lat_tune` values (`controller`, smoothing, jerk, follow, lookahead, deltaUp) and a ≥ 64 kph highway-gate indicator are shown live, and the tune line is included in the copied report.
 - **Test tab checklist refreshed for the pending road validations:** `LateralController` torque A/B, `torqued` pin check, `lagd` fill, `steeringPressed` driver-only, `HighwaySmoothingLevel` A/B, `LongJerkPct`/`LongFollowTimeS` A/B, standstill gate (no creep), stop-sign braking ramp and the `HOLD_WARNING` echo — replacing the finished split-RKNN/RSS/drops build checklist.
@@ -26,6 +32,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ### Fixed
 - **Drive HUD straight lane lines on bends:** lane lines with model probability below 0.15 are now hidden instead of drawn at a minimum 12% alpha, so the lane-line head's near-straight fallback on sharp/low-marking turns no longer contradicts the cornering blue path.
 - **Drive HUD lead vehicle missing on openpilot 1.0 firmware:** KA2 now reads `radarState.leadOne/leadTwo` from the renamed `present` field (`status` on older firmware), so cars in front appear again.
+- **`UseActionHeadCurvature` switch state persists:** the toggle is stored in `kommu_nav` preferences (included in app backups), defaulting to off (plan-derived curvature), recalled on open and overwritten by the KA2 settings echo once received.
 - **Curve Speed Controller (CSC) toggle now saves:** boolean KA2 settings are sent via `saveToggle` so they write as real BOOL params instead of failing with a string-to-INT/BOOL type mismatch.
 
 ### Changed
