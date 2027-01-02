@@ -54,6 +54,7 @@ fun DriveHudScreen(
 
     val smoothedDrive = rememberSmoothedDriveState(rawDrive)
     var showEventHistory by remember { mutableStateOf(false) }
+    var showKa2Gps by remember { mutableStateOf(false) }
     val context = LocalContext.current
     // Reuses the nav prefs file so the setting is included in app backups.
     val prefs = remember { context.getSharedPreferences("kommu_nav", android.content.Context.MODE_PRIVATE) }
@@ -165,6 +166,32 @@ fun DriveHudScreen(
                     contentDescription = if (showEgoCar) "Hide own car icon" else "Show own car icon",
                     tint = if (showEgoCar) Color(0xFF4ADE80) else Color(0xFF6B7280),
                     modifier = Modifier.size(15.dp),
+                )
+            }
+            Spacer(modifier = Modifier.width(6.dp))
+            // KA2's own GPS (modem GNSS): green = lock, amber = has fix but stale, grey = no fix yet.
+            val ka2Pos = dev.lastNavPosition
+            val ka2GpsAgeMs = if ((ka2Pos?.timestampMs ?: 0L) > 0L) System.currentTimeMillis() - ka2Pos!!.timestampMs else Long.MAX_VALUE
+            val ka2GpsLocked = ka2Pos?.hasFix == true && ka2GpsAgeMs <= 5_000L
+            val ka2GpsColor = when {
+                ka2GpsLocked -> Color(0xFF4ADE80)
+                ka2Pos?.hasFix == true -> Color(0xFFF59E0B)
+                else -> Color(0xFF6B7280)
+            }
+            Box(
+                modifier = Modifier
+                    .size(26.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xCC1F2937))
+                    .border(1.dp, ka2GpsColor, CircleShape)
+                    .clickable { showKa2Gps = true },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "GPS",
+                    color = ka2GpsColor,
+                    fontSize = 8.sp,
+                    fontWeight = FontWeight.Bold,
                 )
             }
             Spacer(modifier = Modifier.width(6.dp))
@@ -559,6 +586,41 @@ fun DriveHudScreen(
                 },
             )
         }
+    }
+
+    if (showKa2Gps) {
+        val ka2Pos = dev.lastNavPosition
+        val ageSec = if ((ka2Pos?.timestampMs ?: 0L) > 0L) {
+            ((System.currentTimeMillis() - ka2Pos!!.timestampMs) / 1000).coerceAtLeast(0)
+        } else null
+        AlertDialog(
+            onDismissRequest = { showKa2Gps = false },
+            title = { Text("KA2 GPS") },
+            text = {
+                Text(
+                    when {
+                        ka2Pos == null ->
+                            "KA2 has not reported a position yet.\n\n" +
+                            "KA2 gets its GPS from its LTE modem (Quectel EC25), not the phone. " +
+                            "It needs sky view and can take 30 s–2 min to lock outdoors."
+                        ka2Pos.hasFix ->
+                            "Locked · %.5f, %.5f\n".format(ka2Pos.latitude, ka2Pos.longitude) +
+                            "Accuracy ±%.0f m".format(ka2Pos.accuracyM ?: 0.0) +
+                            (ageSec?.let { " · %d s ago".format(it) } ?: "") +
+                            (ka2Pos.speedMps?.let { " · %.1f m/s".format(it) } ?: "") +
+                            "\n\nPhone GPS is still the navigation source."
+                        else ->
+                            "KA2 reports no satellite fix yet" +
+                            (ageSec?.let { " (last position %d s ago)".format(it) } ?: "") +
+                            ".\n\nThe receiver needs sky view; without a SIM there is no A-GPS, so a cold start takes 30 s–2 min outdoors."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { showKa2Gps = false }) { Text("Close") }
+            },
+        )
     }
 
     if (showEventHistory) {

@@ -18,7 +18,6 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.kommu.companion.ble.BleConnectionStatus
-import com.kommu.companion.ble.BleConstants
 import com.kommu.companion.ble.Ka2Repository
 import kotlinx.coroutines.delay
 
@@ -44,11 +43,8 @@ fun SelfTestScreen(repo: Ka2Repository) {
     var copied by remember { mutableStateOf(false) }
     LaunchedEffect(dev.diag) { diagAt = System.currentTimeMillis() }
 
-    // Candidate bits only arrive on the visualisation stream.
-    DisposableEffect(isConnected) {
-        if (isConnected) repo.selectChannel(BleConstants.CHANNEL_VISUALISATION)
-        onDispose { if (isConnected) repo.selectChannel(BleConstants.CHANNEL_SETTINGS) }
-    }
+    // MainActivity owns the BLE channel: the Test tab stays on CHANNEL_SETTINGS and gets the
+    // drive-mode candidates from the firmware's settings frame (curPage only allows one stream).
     LaunchedEffect(Unit) {
         while (true) {
             delay(1000)
@@ -230,6 +226,22 @@ fun SelfTestScreen(repo: Ka2Repository) {
                         style = MaterialTheme.typography.labelSmall,
                         color = if (speedOk) ST_GREEN else ST_GREY,
                     )
+                    OutlinedButton(
+                        onClick = { repo.runStopAnalysis() },
+                        enabled = isConnected,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("Run stop-event analysis", style = MaterialTheme.typography.labelMedium) }
+                    if (dev.stopAnalysisResult.isNotBlank()) {
+                        Surface(color = Color(0xFF0B101A), shape = RoundedCornerShape(8.dp)) {
+                            Text(
+                                text = dev.stopAnalysisResult,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontFamily = FontFamily.Monospace,
+                                color = Color(0xFFD1D5DB),
+                                modifier = Modifier.padding(8.dp),
+                            )
+                        }
+                    }
                 }
             }
         }

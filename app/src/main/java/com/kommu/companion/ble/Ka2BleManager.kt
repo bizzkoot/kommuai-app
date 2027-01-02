@@ -19,7 +19,6 @@ import androidx.core.content.ContextCompat
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import java.util.UUID
-import java.util.concurrent.ConcurrentLinkedQueue
 
 data class ScannedKa2Device(
     val name: String,
@@ -82,7 +81,7 @@ class Ka2BleManager(private val context: Context) {
     private var rxChar: BluetoothGattCharacteristic? = null
     private var txChar: BluetoothGattCharacteristic? = null
 
-    private val writeQueue = ConcurrentLinkedQueue<ByteArray>()
+    private val writeQueue = ArrayDeque<ByteArray>()
     @Volatile
     private var writeInFlight = false
     @Volatile
@@ -152,6 +151,10 @@ class Ka2BleManager(private val context: Context) {
     }
 
     fun startScan(fromAuto: Boolean = false) {
+        if (!hasBlePermission()) {
+            _lastError.value = "Bluetooth permission denied"
+            return
+        }
         val btAdapter = adapter
         if (btAdapter == null || !btAdapter.isEnabled) {
             _lastError.value = "Bluetooth is turned off"
@@ -207,9 +210,14 @@ class Ka2BleManager(private val context: Context) {
     }
 
     fun connect(address: String) {
+        if (!hasBlePermission()) {
+            _lastError.value = "Bluetooth permission denied"
+            return
+        }
         autoAttempts = 0
         autoConnectPending = false
         autoConnectFallbackJob?.cancel()
+        reconnectJob?.cancel()
         pendingDeviceName = null
         connectInternal(address)
     }
@@ -217,7 +225,8 @@ class Ka2BleManager(private val context: Context) {
     private fun connectInternal(address: String) {
         stopScan()
         manualDisconnect = false
-        reconnectJob?.cancel()
+        // reconnectJob is deliberately NOT cancelled here: autoConnectLastDevice() calls this from
+        // inside that coroutine, so cancelling it aborted the retry loop on its first iteration.
         disconnectInternal(isManual = false)
         val device = adapter?.getRemoteDevice(address) ?: run {
             _lastError.value = "Device not found: $address"
@@ -279,8 +288,17 @@ class Ka2BleManager(private val context: Context) {
         _savedDevice.value = SavedKa2Device(name = name, address = addr)
     }
 
+    /** Re-reads the saved device after a backup restore rewrote kommu_ble_prefs. */
+    fun reloadSavedDevice() {
+        _savedDevice.value = prefs.getString("last_ka2_address", null)?.let { addr ->
+            SavedKa2Device(name = prefs.getString("last_ka2_name", null) ?: addr, address = addr)
+        }
+    }
+
     companion object {
-        private const val MAX_AUTO_ATTEMPTS = 3
+        // A KA2 reboot with an update/fsck can take minutes; retries use backoff up to 30 s.
+        private const val MAX_AUTO_ATTEMPTS = 12
+        private const val WRITE_RETRY_DELAY_MS = 20L
     }
 
     private fun disconnectInternal(isManual: Boolean) {
@@ -288,21 +306,32 @@ class Ka2BleManager(private val context: Context) {
             manualDisconnect = true
             reconnectJob?.cancel()
         }
-        writeQueue.clear()
-        writeInFlight = false
+        synchronized(this) {
+            writeRetryJob?.cancel()
+            writeRetryJob = null
+            writeRetryScheduled = false
+            writeQueue.clear()
+            writeInFlight = false
+        }
         reassembler.clear()
         rxChar = null
         txChar = null
-        gatt?.let {
+        _connectedDeviceName.value = null
+        _status.value = BleConnectionStatus.DISCONNECTED
+        val oldGatt = gatt ?: return
+        gatt = null
+        try {
+            oldGatt.disconnect()
+        } catch (_: Exception) {
+        }
+        // Android wants a gap between disconnect() and close() or the GATT client handle leaks.
+        scope.launch {
+            delay(300)
             try {
-                it.disconnect()
-                it.close()
+                oldGatt.close()
             } catch (_: Exception) {
             }
         }
-        gatt = null
-        _connectedDeviceName.value = null
-        _status.value = BleConnectionStatus.DISCONNECTED
     }
 
     private fun scheduleAutoReconnect() {
@@ -310,10 +339,12 @@ class Ka2BleManager(private val context: Context) {
         if (_savedDevice.value == null) return
         if (reconnectJob?.isActive == true) return
         reconnectJob = scope.launch {
+            var backoffMs = 5_000L
             while (isActive && !manualDisconnect && _status.value == BleConnectionStatus.DISCONNECTED &&
                 autoAttempts < MAX_AUTO_ATTEMPTS
             ) {
-                delay(5_000)
+                delay(backoffMs)
+                backoffMs = (backoffMs * 2).coerceAtMost(30_000L)
                 if (!manualDisconnect && _status.value == BleConnectionStatus.DISCONNECTED) {
                     autoConnectLastDevice()
                 }
@@ -324,19 +355,34 @@ class Ka2BleManager(private val context: Context) {
     fun sendMap(channel: Int, map: Map<String, Any?>): Boolean {
         if (_status.value != BleConnectionStatus.CONNECTED || rxChar == null) return false
         val packed = MsgPackCodec.pack(map)
+        if (packed.size > BleConstants.MAX_PAYLOAD_BYTES) {
+            Log.e("KommuBLE", "TX dropped: ${packed.size}B exceeds the ${BleConstants.MAX_PAYLOAD_BYTES}B BLE frame limit")
+            _lastError.value = "Message too large for BLE (${packed.size} B)"
+            return false
+        }
         val packets = chunker.chunk(channel, packed)
         Log.d("KommuBLE", "TX ch=$channel msgType=${map["msgType"]} bytes=${packed.size} chunks=${packets.size}")
-        writeQueue.addAll(packets)
-        drainWriteQueue()
+        enqueue(packets)
         return true
     }
+
+    // Queue + retry state are only touched through the synchronized helpers below.
+    @Synchronized
+    private fun enqueue(packets: List<ByteArray>) {
+        writeQueue.addAll(packets)
+        drainWriteQueue()
+    }
+
+    @Volatile
+    private var writeRetryScheduled = false
+    private var writeRetryJob: Job? = null
 
     @Synchronized
     private fun drainWriteQueue() {
         if (writeInFlight) return
-        val next = writeQueue.poll() ?: return
-        val currentGatt = gatt ?: return
-        val currentRx = rxChar ?: return
+        val next = writeQueue.removeFirstOrNull() ?: return
+        val currentGatt = gatt ?: run { writeQueue.addFirst(next); return }
+        val currentRx = rxChar ?: run { writeQueue.addFirst(next); return }
         writeInFlight = true
         val ok = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             currentGatt.writeCharacteristic(
@@ -352,9 +398,19 @@ class Ka2BleManager(private val context: Context) {
             @Suppress("DEPRECATION")
             currentGatt.writeCharacteristic(currentRx)
         }
-        if (!ok) {
-            writeInFlight = false
-            drainWriteQueue()
+        if (ok) return
+        // GATT busy (e.g. ERROR_GATT_WRITE_REQUEST_BUSY): put the packet back at the head and retry
+        // instead of recursing through (and dropping) the rest of the queue.
+        writeInFlight = false
+        writeQueue.addFirst(next)
+        if (!writeRetryScheduled) {
+            writeRetryScheduled = true
+            writeRetryJob = scope.launch {
+                delay(WRITE_RETRY_DELAY_MS)
+                writeRetryScheduled = false
+                writeRetryJob = null
+                drainWriteQueue()
+            }
         }
     }
 

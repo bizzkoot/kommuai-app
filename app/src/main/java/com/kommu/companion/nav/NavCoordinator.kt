@@ -82,6 +82,26 @@ class NavCoordinator(
     )
     val uiState: StateFlow<NavUiState> = _uiState.asStateFlow()
 
+    /** Re-reads kommu_nav / kommu_saved_places after a backup restore overwrote them on disk. */
+    fun reloadFromPrefs() {
+        val muted = prefs.getBoolean("voiceMuted", false)
+        voiceAssistant.muted = muted
+        val malay = prefs.getBoolean("useMalayVoice", false)
+        voiceAssistant.setMalayLanguage(malay)
+        _uiState.update {
+            it.copy(
+                savedPlaces = savedStore.load(),
+                voiceMuted = muted,
+                useMalayVoice = malay,
+                avoidTolls = prefs.getBoolean("avoidTolls", false),
+                avoidHighways = prefs.getBoolean("avoidHighways", false),
+                steerAlertSensitivity = prefs.getString("steerAlertSensitivity", null)
+                    ?.let { raw -> runCatching { SteerAlertSensitivity.valueOf(raw) }.getOrNull() }
+                    ?: SteerAlertSensitivity.STANDARD,
+            )
+        }
+    }
+
     /** KA2-owned state (stops, nav status, live `nv` banner) mirrored for the UI. */
     val ka2State: StateFlow<Ka2DeviceState> = ka2Repo.deviceState
     val ka2Banner: StateFlow<com.kommu.companion.ble.Ka2NavBanner?> = ka2Repo.driveState
@@ -92,6 +112,7 @@ class NavCoordinator(
         .stateIn(scope, SharingStarted.Eagerly, false)
 
     private var lastHandledRequestId: String = ""
+    private var ka2RouteJob: Job? = null
 
     // Route progress (see prepareRoute / projectOnRoute)
     private var routeCum = DoubleArray(0)
@@ -969,7 +990,9 @@ class NavCoordinator(
         lastHandledRequestId = requestId
         Log.i("KommuNav", "KA2 route request=$requestId reason=$reason destKey=$destKey gen=$generation stopVersion=$stopVersion")
 
-        scope.launch {
+        // Out-of-order OSRM answers from a superseded request must not overwrite the active route.
+        ka2RouteJob?.cancel()
+        ka2RouteJob = scope.launch {
             var route = _uiState.value.activeRoute
             val localKey = _uiState.value.selectedDestination?.let {
                 "%.5f|%.5f".format(java.util.Locale.US, it.latitude, it.longitude)
@@ -982,10 +1005,15 @@ class NavCoordinator(
                     val sLat = (start?.get("latitude") as? Number)?.toDouble() ?: if (hasPosition) lastLat else destPlace.latitude
                     val sLon = (start?.get("longitude") as? Number)?.toDouble() ?: if (hasPosition) lastLon else destPlace.longitude
                     val opts = _uiState.value
-                    val routes = MalaysiaOsmClient.fetchRoutes(
-                        sLat, sLon, destPlace.latitude, destPlace.longitude,
-                        avoidTolls = opts.avoidTolls, avoidHighways = opts.avoidHighways,
-                    )
+                    val routes = runCatching {
+                        MalaysiaOsmClient.fetchRoutes(
+                            sLat, sLon, destPlace.latitude, destPlace.longitude,
+                            avoidTolls = opts.avoidTolls, avoidHighways = opts.avoidHighways,
+                        )
+                    }.getOrElse { err ->
+                        Log.w("KommuNav", "KA2 route fetch failed: ${err.message}")
+                        emptyList()
+                    }
                     val fresh = routes.firstOrNull()
                     if (fresh != null) {
                         route = fresh
@@ -1014,8 +1042,18 @@ class NavCoordinator(
                     }
                 }
             }
-            val finalRoute = route ?: run {
+            val finalRoute = route
+            if (finalRoute == null) {
                 Log.w("KommuNav", "KA2 route request=$requestId has no route to send")
+                // Fail fast: otherwise KA2 keeps the request pending until its own timeout.
+                ka2Repo.sendRouteFailure(
+                    requestId = requestId,
+                    sessionId = sessionId,
+                    destKey = destKey,
+                    routeGeneration = generation,
+                    sourceMode = sourceMode,
+                    stopVersion = stopVersion,
+                )
                 return@launch
             }
             ka2Repo.sendRouteResponse(

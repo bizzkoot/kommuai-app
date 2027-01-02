@@ -11,9 +11,18 @@ import android.os.IBinder
 import android.os.Looper
 import com.google.android.gms.location.*
 import com.kommu.companion.KommuCompanionApp
+import com.kommu.companion.ble.BleConnectionStatus
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 
 data class PhoneGpsState(
     val latitude: Double = 3.1390,
@@ -56,12 +65,44 @@ class NavForegroundService : Service() {
 
     private lateinit var fusedClient: FusedLocationProviderClient
     private lateinit var locationCallback: LocationCallback
+    private var scope: CoroutineScope? = null
+    @Volatile private var highAccuracyActive: Boolean? = null
+
+    // Navigating / driving with KA2 connected -> 1 s high accuracy.
+    private val fastRequest = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 1000L)
+        .setMinUpdateIntervalMillis(500L)
+        .build()
+    // Idle (no route, not driving) -> 5 s balanced + 10 m displacement, so a parked phone in the
+    // background is not polling GNSS at 2 Hz and draining the battery.
+    private val idleRequest = LocationRequest.Builder(Priority.PRIORITY_BALANCED_POWER_ACCURACY, 5000L)
+        .setMinUpdateIntervalMillis(3000L)
+        .setMinUpdateDistanceMeters(10f)
+        .build()
+
+    private fun applyLocationRequest(highAccuracy: Boolean) {
+        if (highAccuracyActive == highAccuracy) return
+        highAccuracyActive = highAccuracy
+        try {
+            fusedClient.requestLocationUpdates(
+                if (highAccuracy) fastRequest else idleRequest,
+                locationCallback,
+                Looper.getMainLooper(),
+            )
+        } catch (_: SecurityException) {
+        }
+    }
 
     @SuppressLint("MissingPermission")
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()
-        startForeground(NOTIF_ID, buildNotification())
+        try {
+            startForeground(NOTIF_ID, buildNotification())
+        } catch (_: SecurityException) {
+            // Location permission revoked (or FGS start denied on Android 14+): bail out cleanly.
+            stopSelf()
+            return
+        }
 
         fusedClient = LocationServices.getFusedLocationProviderClient(this)
         locationCallback = object : LocationCallback() {
@@ -70,12 +111,26 @@ class NavForegroundService : Service() {
                 onLocationUpdate(loc)
             }
         }
-        val req = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 1000L)
-            .setMinUpdateIntervalMillis(500L)
-            .build()
-        try {
-            fusedClient.requestLocationUpdates(req, locationCallback, Looper.getMainLooper())
-        } catch (_: SecurityException) {
+
+        val app = application as? KommuCompanionApp
+        scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        if (app == null) {
+            applyLocationRequest(false)
+        } else {
+            // High accuracy only while it is actually useful: an active route, or driving with KA2
+            // connected (Drive HUD + trip logging). Everything else uses the idle request.
+            scope?.launch {
+                combine(
+                    app.navCoordinator.uiState.map { it.activeRoute != null },
+                    app.ka2Repository.ble.status.map { it == BleConnectionStatus.CONNECTED },
+                    // receivedAtMs guards against a frozen drive frame keeping high accuracy on.
+                    app.ka2Repository.driveState.map {
+                        it.enabled || (System.currentTimeMillis() - it.receivedAtMs < 5_000 && it.vEgoKph >= 4.0)
+                    },
+                ) { navigating, connected, driving -> navigating || (connected && driving) }
+                    .distinctUntilChanged()
+                    .collect { applyLocationRequest(it) }
+            }
         }
     }
 
@@ -101,6 +156,8 @@ class NavForegroundService : Service() {
         if (::fusedClient.isInitialized && ::locationCallback.isInitialized) {
             fusedClient.removeLocationUpdates(locationCallback)
         }
+        scope?.cancel()
+        scope = null
         super.onDestroy()
     }
 

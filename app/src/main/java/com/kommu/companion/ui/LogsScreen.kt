@@ -99,6 +99,19 @@ fun LogsScreen(
     }
     var showPicker by remember { mutableStateOf(false) }
     var showKa2Browser by remember { mutableStateOf(false) }
+    // In-app replay of a downloaded clip (ExoPlayer + telemetry overlay); null = not replaying.
+    var replay by remember { mutableStateOf<ReplayRequest?>(null) }
+
+    replay?.let { req ->
+        VideoReplayScreen(
+            videoUri = req.uri,
+            title = req.title,
+            driveLog = savedLogs.firstOrNull { it.id == "ka2-${req.driveId}" },
+            segmentStartMs = req.segmentStartMs,
+            onBack = { replay = null },
+        )
+        return
+    }
 
     var mapRef by remember { mutableStateOf<MapLibreMap?>(null) }
     var styleReady by remember { mutableStateOf(false) }
@@ -111,6 +124,48 @@ fun LogsScreen(
     }
 
     val ctx = LocalContext.current
+    // MapView is created once and *must* be torn down: MainActivity drops this tab's composables
+    // on every tab switch, so without onPause/onStop/onDestroy each visit leaks GL + a render thread.
+    val mapView = remember {
+        MapView(ctx).apply {
+            onCreate(null)
+            getMapAsync { map ->
+                mapRef = map
+                map.uiSettings.isCompassEnabled = true
+                map.setStyle(Style.Builder().fromUri("https://tiles.openfreemap.org/styles/dark")) { style ->
+                    style.addSource(GeoJsonSource(LOG_MANUAL_SOURCE, emptyFeatureCollection()))
+                    style.addSource(GeoJsonSource(LOG_ASSISTED_SOURCE, emptyFeatureCollection()))
+                    style.addLayer(
+                        LineLayer(LOG_MANUAL_LAYER, LOG_MANUAL_SOURCE).withProperties(
+                            PropertyFactory.lineColor("#38BDF8"),
+                            PropertyFactory.lineWidth(5.5f),
+                            PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
+                            PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
+                        )
+                    )
+                    style.addLayer(
+                        LineLayer(LOG_ASSISTED_LAYER, LOG_ASSISTED_SOURCE).withProperties(
+                            PropertyFactory.lineColor("#A855F7"),
+                            PropertyFactory.lineWidth(6.5f),
+                            PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
+                            PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
+                        )
+                    )
+                    styleReady = true
+                }
+            }
+        }
+    }
+    DisposableEffect(mapView) {
+        mapView.onStart()
+        mapView.onResume()
+        onDispose {
+            mapView.onPause()
+            mapView.onStop()
+            mapView.onDestroy()
+        }
+    }
+
     // Restore visualisation channel and release hotspot binding when closing the KA2 browser
     DisposableEffect(showKa2Browser) {
         if (showKa2Browser) {
@@ -139,38 +194,7 @@ fun LogsScreen(
         ) {
             AndroidView(
                 modifier = Modifier.fillMaxSize(),
-                factory = { ctx ->
-                    MapView(ctx).apply {
-                        onCreate(null)
-                        onStart()
-                        onResume()
-                        getMapAsync { map ->
-                            mapRef = map
-                            map.uiSettings.isCompassEnabled = true
-                            map.setStyle(Style.Builder().fromUri("https://tiles.openfreemap.org/styles/dark")) { style ->
-                                style.addSource(GeoJsonSource(LOG_MANUAL_SOURCE, emptyFeatureCollection()))
-                                style.addSource(GeoJsonSource(LOG_ASSISTED_SOURCE, emptyFeatureCollection()))
-                                style.addLayer(
-                                    LineLayer(LOG_MANUAL_LAYER, LOG_MANUAL_SOURCE).withProperties(
-                                        PropertyFactory.lineColor("#38BDF8"),
-                                        PropertyFactory.lineWidth(5.5f),
-                                        PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
-                                        PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
-                                    )
-                                )
-                                style.addLayer(
-                                    LineLayer(LOG_ASSISTED_LAYER, LOG_ASSISTED_SOURCE).withProperties(
-                                        PropertyFactory.lineColor("#A855F7"),
-                                        PropertyFactory.lineWidth(6.5f),
-                                        PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
-                                        PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
-                                    )
-                                )
-                                styleReady = true
-                            }
-                        }
-                    }
-                },
+                factory = { mapView },
             )
 
             // Top Car / Trip Selector Pill
@@ -380,6 +404,17 @@ fun LogsScreen(
                 selectedId = "ka2-$driveId"
                 showKa2Browser = false
             },
+            onReplay = { uri, dl ->
+                val drive = savedLogs.firstOrNull { it.id == "ka2-${dl.driveId}" }
+                replay = ReplayRequest(
+                    uri = uri,
+                    title = "${dl.driveId} • Seg ${dl.segment} (${dl.camera})",
+                    driveId = dl.driveId,
+                    // Prefer KA2's own per-segment start timestamp; fall back to 60 s chunks.
+                    segmentStartMs = drive?.segmentStartsMs?.get(dl.segment)
+                        ?: drive?.startTimeMs?.plus(dl.segment * 60_000L),
+                )
+            },
             onDismiss = {
                 videoState.download?.let { repo.cancelVideoDownload(it.transferId) }
                 Ka2HotspotConnector.disconnect(ctx)
@@ -400,6 +435,7 @@ private fun Ka2DrivesAndDashcamDialog(
     isLoadingLog: Boolean,
     lastError: String?,
     onImportedTrip: (String) -> Unit,
+    onReplay: (Uri, Ka2VideoDownloadState) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val ctx = LocalContext.current
@@ -578,7 +614,7 @@ private fun Ka2DrivesAndDashcamDialog(
                                                     }
                                                     res.onSuccess { uri ->
                                                         repo.updateVideoDownloadProgress(dl.totalBytes, localPath = uri.toString(), phase = "saved")
-                                                        openVideoUri(ctx, uri)
+                                                        onReplay(uri, dl)
                                                     }.onFailure { err ->
                                                         httpError = "Save failed: ${err.message}"
                                                     }
@@ -592,7 +628,7 @@ private fun Ka2DrivesAndDashcamDialog(
                                         }
                                     } else if (dl.phase == "saved" && !dl.localPath.isNullOrBlank()) {
                                         Button(
-                                            onClick = { openVideoUri(ctx, Uri.parse(dl.localPath)) },
+                                            onClick = { onReplay(Uri.parse(dl.localPath), dl) },
                                             modifier = Modifier.fillMaxWidth(),
                                         ) {
                                             Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -876,6 +912,7 @@ private suspend fun downloadClipFromHotspot(
             connectTimeout = 8000
             readTimeout = 30000
         }
+        try {
         val code = conn.responseCode
         if (code !in 200..299) error("HTTP $code")
 
@@ -912,19 +949,18 @@ private suspend fun downloadClipFromHotspot(
             }
         }
         uri
+        } finally {
+            conn.disconnect()
+        }
     }
 }
 
-private fun openVideoUri(context: Context, uri: Uri) {
-    val intent = Intent(Intent.ACTION_VIEW).apply {
-        setDataAndType(uri, "video/mp4")
-        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-    }
-    try {
-        context.startActivity(Intent.createChooser(intent, "Play Dashcam Clip"))
-    } catch (_: Exception) {
-    }
-}
+private data class ReplayRequest(
+    val uri: Uri,
+    val title: String,
+    val driveId: String,
+    val segmentStartMs: Long?,
+)
 
 @Composable
 private fun TripSummaryContent(

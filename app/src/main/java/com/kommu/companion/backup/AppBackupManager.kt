@@ -102,7 +102,14 @@ object AppBackupManager {
                 tripsCount = parsed.length()
                 val driveLogsFile = File(context.filesDir, "drive_logs.json")
                 driveLogsFile.writeText(parsed.toString(), Charsets.UTF_8)
-                (context.applicationContext as? KommuCompanionApp)?.driveLogStore?.reloadFromDisk()
+            }
+
+            // The restored prefs are on disk: push them back into the live singletons, else the
+            // saved KA2 device / nav settings stay at the pre-restore values until app restart.
+            (context.applicationContext as? KommuCompanionApp)?.let { app ->
+                app.bleManager.reloadSavedDevice()
+                app.navCoordinator.reloadFromPrefs()
+                app.driveLogStore.reloadFromDisk()
             }
 
             BackupSummary(prefsCount = restoredPrefsCount, tripsCount = tripsCount)

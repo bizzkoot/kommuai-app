@@ -1,5 +1,6 @@
 package com.kommu.companion.auto
 
+import android.content.Intent
 import androidx.car.app.CarContext
 import androidx.car.app.Screen
 import androidx.car.app.model.Action
@@ -15,9 +16,12 @@ import androidx.car.app.navigation.model.TravelEstimate
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.lifecycleScope
+import androidx.core.content.ContextCompat
 import com.kommu.companion.ble.BleConnectionStatus
+import com.kommu.companion.ble.BleConstants
 import com.kommu.companion.ble.Ka2Repository
 import com.kommu.companion.nav.NavCoordinator
+import com.kommu.companion.nav.NavForegroundService
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
@@ -43,6 +47,18 @@ class KommuNavScreen(
     }
 
     override fun onStart(owner: LifecycleOwner) {
+        // When Android Auto opens without MainActivity, nothing else starts the BLE stream or the
+        // GPS service: curPage stays at None and appbridged sends no telemetry at all.
+        ka2Repository.selectChannel(BleConstants.CHANNEL_VISUALISATION)
+        ka2Repository.setNavPanelSubscribed(true)
+        try {
+            ContextCompat.startForegroundService(
+                carContext,
+                Intent(carContext, NavForegroundService::class.java),
+            )
+        } catch (_: Exception) {
+            // Android 12+ blocks FGS starts from the background; the template still works.
+        }
         observeJob?.cancel()
         observeJob = owner.lifecycleScope.launch {
             combine(

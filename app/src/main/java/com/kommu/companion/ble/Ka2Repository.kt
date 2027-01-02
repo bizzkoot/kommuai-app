@@ -78,6 +78,8 @@ data class Ka2GpsPosition(
     val accuracyM: Double? = null,
     val bearingDeg: Double? = null,
     val speedMps: Double? = null,
+    val hasFix: Boolean = true,
+    val timestampMs: Long = 0L,
 )
 
 data class Ka2DeviceState(
@@ -367,11 +369,48 @@ class Ka2Repository(val ble: Ka2BleManager) {
     }
 
     fun setToggle(key: String, value: Boolean) {
-        sendSettings(mapOf("msgType" to "saveToggle", key to value))
+        // appbridged echoes nothing for saveToggle and only streams settings on CHANNEL_SETTINGS,
+        // which is not the active curPage on the Drive tab: flip the value locally or the chip
+        // never changes and every tap re-sends the same stale value. Only mirror when the write
+        // actually went out, else the UI would claim a change KA2 never received.
+        if (!sendSettings(mapOf("msgType" to "saveToggle", key to value))) return
+        _deviceState.update { st ->
+            when (key) {
+                "CurveSpeedControllerEnabled" -> st.copy(curveSpeedControllerEnabled = value)
+                "CemModelStop" -> st.copy(cemModelStop = value)
+                "CemLowSpeed" -> st.copy(cemLowSpeed = value)
+                else -> st.copy(toggles = st.toggles + (key to value))
+            }
+        }
     }
 
     fun saveConfig(entries: Map<String, Any?>) {
-        sendSettings(mapOf("msgType" to "saveConfig") + entries)
+        // Same echo gap as setToggle; mirror what we just sent so the UI does not snap back.
+        if (!sendSettings(mapOf("msgType" to "saveConfig") + entries)) return
+        _deviceState.update { st ->
+            entries.entries.fold(st) { s, (key, raw) ->
+                when (key) {
+                    "DrivePathOffset" -> s.copy(drivePathOffset = raw?.toString() ?: s.drivePathOffset)
+                    "CornerLookahead" -> s.copy(cornerLookahead = raw?.toString() ?: s.cornerLookahead)
+                    "DngaSteerDeltaUp" -> s.copy(dngaSteerDeltaUp = raw?.toString() ?: s.dngaSteerDeltaUp)
+                    "CurveSpeedMaxLatAccel" -> s.copy(curveSpeedMaxLatAccel = raw?.toString() ?: s.curveSpeedMaxLatAccel)
+                    "LongFollowTimeS" -> s.copy(longFollowTimeS = raw?.toString() ?: s.longFollowTimeS)
+                    "LateralController" -> s.copy(lateralController = raw?.toString() ?: s.lateralController)
+                    "HighwaySmoothingLevel" -> s.copy(highwaySmoothingLevel = parseIntParam(raw) ?: s.highwaySmoothingLevel)
+                    "LongJerkPct" -> s.copy(longJerkPct = parseIntParam(raw) ?: s.longJerkPct)
+                    "SpeedLimitOffsetKph" -> s.copy(speedLimitOffsetKph = parseIntParam(raw) ?: s.speedLimitOffsetKph)
+                    "MadsEnabled" -> s.copy(madsEnabled = parseBoolParam(raw) ?: s.madsEnabled)
+                    "UseActionHeadCurvature" -> s.copy(useActionHeadCurvature = parseBoolParam(raw) ?: s.useActionHeadCurvature)
+                    "LaneCenteringAssist" -> s.copy(laneCenteringAssist = parseBoolParam(raw) ?: s.laneCenteringAssist)
+                    "GreenLightAlert" -> s.copy(greenLightAlert = parseBoolParam(raw) ?: s.greenLightAlert)
+                    "LeadDepartingAlert" -> s.copy(leadDepartingAlert = parseBoolParam(raw) ?: s.leadDepartingAlert)
+                    "SharpCurveAlert" -> s.copy(sharpCurveAlert = parseBoolParam(raw) ?: s.sharpCurveAlert)
+                    "SpeedLimitControllerEnabled" -> s.copy(speedLimitControllerEnabled = parseBoolParam(raw) ?: s.speedLimitControllerEnabled)
+                    "StopSignStopsEnabled" -> s.copy(stopSignStopsEnabled = parseBoolParam(raw) ?: s.stopSignStopsEnabled)
+                    else -> s
+                }
+            }
+        }
     }
 
     fun scanWifi() = sendSettings(mapOf("msgType" to "scanWifi"))
@@ -437,6 +476,8 @@ class Ka2Repository(val ble: Ka2BleManager) {
 
     fun closeVideoDrive() {
         sendSettingsPayload(BleConstants.CHANNEL_VIDEO, mapOf("msgType" to "videoDriveClose"))
+        // Thumbnail JPEGs are only useful while the drive browser is open.
+        _videoState.update { it.copy(drives = emptyList(), thumbnails = emptyMap()) }
     }
 
     fun requestVideoDownload(driveId: String, segment: Int, camera: String) {
@@ -503,6 +544,8 @@ class Ka2Repository(val ble: Ka2BleManager) {
 
     // KA2 keeps NavLocationSource in params across disconnects/reboots; "phone" must be released
     // back to "device" when this app stops streaming, or KA2 waits for GPS that will never come.
+    // There is no UI toggle any more: KA2's own GNSS (EC25 modem behind qcomgpsd) never reports a
+    // fix, so "device" would leave KA2 without a position and clear the installed route.
     fun setNavLocationSource(mode: String = "phone") = sendSettings(
         mapOf("msgType" to "navLocationSource", "sourceMode" to mode)
     )
@@ -590,6 +633,29 @@ class Ka2Repository(val ble: Ka2BleManager) {
         sendSettings(payload)
     }
 
+    /** Tells KA2 the route could not be built (routePayloadUtf8=null) so it stops waiting. */
+    fun sendRouteFailure(
+        requestId: String,
+        sessionId: String,
+        destKey: String,
+        routeGeneration: Int,
+        sourceMode: String,
+        stopVersion: Int?,
+        error: String = "route_unavailable",
+    ) {
+        val identity = HashMap<String, Any?>()
+        identity["msgType"] = "navRouteResponse"
+        identity["requestId"] = requestId
+        identity["sessionId"] = sessionId
+        identity["destKey"] = destKey
+        identity["routeGeneration"] = routeGeneration
+        identity["sourceMode"] = sourceMode
+        if (stopVersion != null) identity["stopVersion"] = stopVersion
+        identity["routePayloadUtf8"] = null
+        identity["error"] = error
+        sendSettings(identity)
+    }
+
     /**
      * Streams a schemaVersion=1 route JSON to KA2 over BLE using navRouteResponseStart + navRouteResponsePart.
      */
@@ -662,15 +728,14 @@ class Ka2Repository(val ble: Ka2BleManager) {
         }
     }
 
-    private fun sendSettings(payload: Map<String, Any?>) {
+    private fun sendSettings(payload: Map<String, Any?>): Boolean =
         sendSettingsPayload(BleConstants.CHANNEL_SETTINGS, payload)
-    }
 
-    private fun sendSettingsPayload(channel: Int, payload: Map<String, Any?>) {
+    private fun sendSettingsPayload(channel: Int, payload: Map<String, Any?>): Boolean {
         val full = HashMap<String, Any?>(payload.size + 1)
         full.putAll(payload)
         full["devMode"] = true
-        ble.sendMap(channel, full)
+        return ble.sendMap(channel, full)
     }
 
     @Suppress("UNCHECKED_CAST")
@@ -831,6 +896,23 @@ class Ka2Repository(val ble: Ka2BleManager) {
             diag = if (m.containsKey("diag")) parseDiagMap(m["diag"] as? Map<*, *>) ?: prev.diag else prev.diag,
             stopAnalysisResult = (m["stopAnalysisResult"] as? String) ?: prev.stopAnalysisResult,
         )
+        // Newer firmware repeats the Test-tab live fields in the settings frame so they still
+        // update while curPage is on CHANNEL_SETTINGS (only one stream runs at a time).
+        (m["live"] as? Map<*, *>)?.let { applyLiveFields(it) }
+    }
+
+    private fun applyLiveFields(live: Map<*, *>) {
+        _driveState.update { d ->
+            d.copy(
+                controlsAllowed = live["controlsAllowed"] as? Boolean,
+                pandaFaults = parseIntParam(live["pandaFaults"]),
+                safetyTxBlocked = parseIntParam(live["safetyTxBlocked"]),
+                gasPressed = (live["gasPressed"] as? Boolean) ?: false,
+                brakePressed = (live["brakePressed"] as? Boolean) ?: false,
+                vEgoKph = (live["vEgoKph"] as? Number)?.toDouble() ?: d.vEgoKph,
+                driveModeCandidates = parseDriveModeCandidates(live["dmCand"]),
+            )
+        }
     }
 
     private fun parseBoolParam(raw: Any?): Boolean? = when (raw) {
@@ -848,36 +930,6 @@ class Ka2Repository(val ble: Ka2BleManager) {
         is Number -> raw.toInt()
         is String -> raw.trim().toIntOrNull()
         else -> null
-    }
-
-    private fun parseNavControl(m: Map<*, *>?): Ka2NavControl? {
-        if (m == null || m.isEmpty()) return null
-        return Ka2NavControl(
-            steerTorqueCmd = (m["steerTorqueCmd"] as? Number)?.toDouble(),
-            steerTorqueApplied = (m["steerTorqueApplied"] as? Number)?.toDouble(),
-            steerTorqueDelta = (m["steerTorqueDelta"] as? Number)?.toDouble(),
-            steeringAngleCmdDeg = (m["steeringAngleCmdDeg"] as? Number)?.toDouble(),
-            steeringAngleAppliedDeg = (m["steeringAngleAppliedDeg"] as? Number)?.toDouble(),
-            steeringAngleDeltaDeg = (m["steeringAngleDeltaDeg"] as? Number)?.toDouble(),
-            accelCmdMps2 = (m["accelCmdMps2"] as? Number)?.toDouble(),
-            accelTargetMps2 = (m["accelTargetMps2"] as? Number)?.toDouble(),
-            longControlState = (m["longControlState"] as? String).orEmpty(),
-            shouldStop = (m["shouldStop"] as? Boolean) ?: false,
-            overrides = (m["overrides"] as? String).orEmpty(),
-        )
-    }
-
-    private fun parseGpsPosition(m: Map<*, *>?): Ka2GpsPosition? {
-        if (m == null || m.isEmpty()) return null
-        val lat = (m["latitude"] as? Number)?.toDouble() ?: (m["lat"] as? Number)?.toDouble() ?: return null
-        val lon = (m["longitude"] as? Number)?.toDouble() ?: (m["lon"] as? Number)?.toDouble() ?: return null
-        return Ka2GpsPosition(
-            latitude = lat,
-            longitude = lon,
-            accuracyM = (m["accuracy"] as? Number)?.toDouble() ?: (m["accuracyM"] as? Number)?.toDouble(),
-            bearingDeg = (m["bearing"] as? Number)?.toDouble() ?: (m["bearingDeg"] as? Number)?.toDouble(),
-            speedMps = (m["speed"] as? Number)?.toDouble() ?: (m["speedMps"] as? Number)?.toDouble(),
-        )
     }
 
     private fun parseEventHistory(raw: List<*>?): List<Ka2EventHistoryItem> {
@@ -937,6 +989,15 @@ class Ka2Repository(val ble: Ka2BleManager) {
             }
         val alertSize = (m["alertSize"] as? String).orEmpty()
         val cameraHeightM = (m["h"] as? Number)?.toDouble() ?: prevDrive.cameraHeightM
+        // _nav_ble_sync rides on every visualisation frame too; parse it here or the Nav/Drive/Logs
+        // tabs never see KA2's own GPS fix (only the settings message was parsed before).
+        (m["lastNavPosition"] as? Map<*, *>)?.let { rawPos ->
+            parseGpsPosition(rawPos)?.let { pos ->
+                if (_deviceState.value.lastNavPosition != pos) {
+                    _deviceState.update { it.copy(lastNavPosition = pos) }
+                }
+            }
+        }
         _driveState.value = Ka2DriveState(
             enabled = (m["enabled"] as? Boolean) ?: false,
             state = (m["state"] as? String).orEmpty(),
@@ -968,11 +1029,13 @@ class Ka2Repository(val ble: Ka2BleManager) {
             speedLimitKph = speedLimit.speedLimitKph,
             appliedCapKph = speedLimit.appliedCapKph,
             speedLimitActive = speedLimit.speedLimitActive,
-            controlsAllowed = (m["controlsAllowed"] as? Boolean) ?: prevDrive.controlsAllowed,
-            pandaFaults = parseIntParam(m["pandaFaults"]) ?: prevDrive.pandaFaults,
-            safetyTxBlocked = parseIntParam(m["safetyTxBlocked"]) ?: prevDrive.safetyTxBlocked,
-            gasPressed = (m["gasPressed"] as? Boolean) ?: prevDrive.gasPressed,
-            brakePressed = (m["brakePressed"] as? Boolean) ?: prevDrive.brakePressed,
+            // Firmware omits these when pandaStates / carState is unavailable: absence clears them,
+            // otherwise a stale controlsAllowed=true or brakePressed=true survives offroad.
+            controlsAllowed = m["controlsAllowed"] as? Boolean,
+            pandaFaults = parseIntParam(m["pandaFaults"]),
+            safetyTxBlocked = parseIntParam(m["safetyTxBlocked"]),
+            gasPressed = (m["gasPressed"] as? Boolean) ?: false,
+            brakePressed = (m["brakePressed"] as? Boolean) ?: false,
             driveModeCandidates = parseDriveModeCandidates(m["dmCand"]),
         )
     }
@@ -1077,9 +1140,16 @@ class Ka2Repository(val ble: Ka2BleManager) {
                     )
                 }
             }
+            "videoKeepalive" -> {
+                val valid = (m["videoDlValid"] as? Boolean) ?: true
+                _videoState.update { it.copy(videoDlValid = valid) }
+            }
             "videoError" -> {
                 val err = (m["error"] as? String) ?: (m["reason"] as? String) ?: "video_error"
-                _videoState.update { it.copy(lastError = err, isLoadingList = false, isLoadingLog = false) }
+                // Drop the in-flight transfer card, else it stays stuck on the last phase.
+                _videoState.update {
+                    it.copy(lastError = err, isLoadingList = false, isLoadingLog = false, download = null)
+                }
             }
             "driveLogResp" -> {
                 driveLogTimeoutJob?.cancel()
@@ -1097,7 +1167,13 @@ class Ka2Repository(val ble: Ka2BleManager) {
                     val lat = (arr.getOrNull(0) as? Number)?.toDouble() ?: return@mapNotNull null
                     val lon = (arr.getOrNull(1) as? Number)?.toDouble() ?: return@mapNotNull null
                     val eng = ((arr.getOrNull(2) as? Number)?.toInt() ?: 0) == 1
-                    DriveLogPoint(lat = lat, lon = lon, engaged = eng, speedKph = 0.0, timestampMs = 0L)
+                    DriveLogPoint(
+                        lat = lat,
+                        lon = lon,
+                        engaged = eng,
+                        speedKph = (arr.getOrNull(4) as? Number)?.toDouble() ?: 0.0,
+                        timestampMs = (arr.getOrNull(3) as? Number)?.toLong() ?: 0L,
+                    )
                 }
                 if (pts.size >= 2) {
                     val entry = DriveLogEntry(
@@ -1112,6 +1188,12 @@ class Ka2Repository(val ble: Ka2BleManager) {
                         totalDurationMs = (m["totalDurationMs"] as? Number)?.toLong() ?: 0L,
                         assistedDurationMs = (m["assistedDurationMs"] as? Number)?.toLong() ?: 0L,
                         points = pts,
+                        segmentStartsMs = (m["segmentStartsMs"] as? Map<*, *>).orEmpty()
+                            .mapNotNull { (k, v) ->
+                                val seg = (k as? Number)?.toInt() ?: (k as? String)?.toIntOrNull() ?: return@mapNotNull null
+                                val ts = (v as? Number)?.toLong() ?: return@mapNotNull null
+                                seg to ts
+                            }.toMap(),
                     )
                     _ka2DriveLog.tryEmit(entry)
                 }
@@ -1129,6 +1211,45 @@ class Ka2Repository(val ble: Ka2BleManager) {
 }
 
 // dmCand = { "752.6.6": 0/1, ... } raw CAN bits watched for the ECO/PWR drive-mode signal.
+internal fun parseNavControl(m: Map<*, *>?): Ka2NavControl? {
+    if (m == null || m.isEmpty()) return null
+    return Ka2NavControl(
+        steerTorqueCmd = (m["steerTorqueCmd"] as? Number)?.toDouble(),
+        steerTorqueApplied = (m["steerTorqueApplied"] as? Number)?.toDouble(),
+        steerTorqueDelta = (m["steerTorqueDelta"] as? Number)?.toDouble(),
+        steeringAngleCmdDeg = (m["steeringAngleCmdDeg"] as? Number)?.toDouble(),
+        steeringAngleAppliedDeg = (m["steeringAngleAppliedDeg"] as? Number)?.toDouble(),
+        steeringAngleDeltaDeg = (m["steeringAngleDeltaDeg"] as? Number)?.toDouble(),
+        accelCmdMps2 = (m["accelCmdMps2"] as? Number)?.toDouble(),
+        accelTargetMps2 = (m["accelTargetMps2"] as? Number)?.toDouble(),
+        longControlState = (m["longControlState"] as? String).orEmpty(),
+        shouldStop = (m["shouldStop"] as? Boolean) ?: false,
+        // Firmware reports driver overrides as booleans, not a string.
+        overrides = (m["overrides"] as? String) ?: listOf(
+            "steer" to m["steeringPressed"],
+            "gas" to m["gasPressed"],
+            "brake" to m["brakePressed"],
+        ).filter { (_, v) -> v == true }.joinToString("+") { it.first }.ifEmpty { "none" },
+    )
+}
+
+internal fun parseGpsPosition(m: Map<*, *>?): Ka2GpsPosition? {
+    if (m == null || m.isEmpty()) return null
+    val lat = (m["latitude"] as? Number)?.toDouble() ?: (m["lat"] as? Number)?.toDouble() ?: return null
+    val lon = (m["longitude"] as? Number)?.toDouble() ?: (m["lon"] as? Number)?.toDouble() ?: return null
+    return Ka2GpsPosition(
+        latitude = lat,
+        longitude = lon,
+        accuracyM = (m["horizontalAccuracyM"] as? Number)?.toDouble()
+            ?: (m["accuracy"] as? Number)?.toDouble()
+            ?: (m["accuracyM"] as? Number)?.toDouble(),
+        bearingDeg = (m["bearing"] as? Number)?.toDouble() ?: (m["bearingDeg"] as? Number)?.toDouble(),
+        speedMps = (m["speed"] as? Number)?.toDouble() ?: (m["speedMps"] as? Number)?.toDouble(),
+        hasFix = (m["hasFix"] as? Boolean) ?: true,
+        timestampMs = (m["unixTimestampMillis"] as? Number)?.toLong() ?: 0L,
+    )
+}
+
 internal fun parseDriveModeCandidates(raw: Any?): Map<String, Boolean> {
     val map = raw as? Map<*, *> ?: return emptyMap()
     return map.mapNotNull { (k, v) ->
@@ -1159,6 +1280,17 @@ internal fun parseSpeedLimitFrame(m: Map<String, Any?>): SpeedLimitFrame {
     )
 }
 
+private fun parseDiagBool(raw: Any?): Boolean? = when (raw) {
+    is Boolean -> raw
+    is Number -> raw.toInt() != 0
+    is String -> when (raw.trim().lowercase()) {
+        "1", "true" -> true
+        "0", "false" -> false
+        else -> null
+    }
+    else -> null
+}
+
 internal fun parseDiagMap(raw: Map<*, *>?): Ka2DiagState? {
     if (raw == null || raw.isEmpty()) return null
     fun str(key: String) = (raw[key] as? String).orEmpty()
@@ -1169,7 +1301,8 @@ internal fun parseDiagMap(raw: Map<*, *>?): Ka2DiagState? {
     }
     return Ka2DiagState(
         commit = str("commit"),
-        dirty = int("dirty") ?: 0,
+        // Firmware sends a msgpack bool here; int() returns null for Boolean.
+        dirty = when (val d = parseDiagBool(raw["dirty"])) { true -> 1; false -> 0; null -> int("dirty") ?: 0 },
         pandaFw = str("pandaFw"),
         pandaFaults = int("pandaFaults"),
         pandaFaultStatus = str("pandaFaultStatus"),

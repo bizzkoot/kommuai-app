@@ -93,6 +93,7 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
     var safetyChecking by remember { mutableStateOf(false) }
     var safetyDialog by remember { mutableStateOf<Pair<String, SafetyCheckResult>?>(null) }
     var showRebootDialog by remember { mutableStateOf(false) }
+    var pendingRebootLabel by remember { mutableStateOf<String?>(null) }
     var rebootSawDisconnect by remember { mutableStateOf(false) }
     var helpDialog by remember { mutableStateOf<OptionHelp?>(null) }
     var termsConfirm by remember { mutableStateOf(false) }
@@ -104,6 +105,7 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
     }
 
     val isConnected = bleStatus == BleConnectionStatus.CONNECTED
+    val repoValid = Regex("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$").matches(repoInput.trim())
 
     LaunchedEffect(showRebootDialog, bleStatus) {
         if (showRebootDialog) {
@@ -249,7 +251,7 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
     val systemHelp = OptionHelp(
         key = "System Maintenance",
         title = "System & Maintenance Actions",
-        technical = "Use Phone GPS sets NavLocationSource='phone'. Reset Calib clears LiveParameters/CalibrationParams. Format SD formats /data/media. Reboot restarts KA2. Accept Terms / Training marks KA2's onboarding (Terms & Conditions + driver-monitoring Training Guide) as complete.",
+        technical = "Reset Calib clears LiveParameters/CalibrationParams. Format SD formats /data/media. Reboot restarts KA2. Accept Terms / Training marks KA2's onboarding (Terms & Conditions + driver-monitoring Training Guide) as complete.",
         beforeOff = "Normal: KA2 keeps existing calibration, dashcam videos, and default GPS.",
         afterOn = "Reset Calib requires a short straight drive to recalibrate; Format SD permanently erases driving clips; Reboot drops BLE until KA2 boots again (~1 min).",
     )
@@ -294,13 +296,6 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
         technical = "Switches between plan-derived curvature (OFF) and the model's direct e2e steering output action[0,0] / max(2.5, v_ego)^2 (ON). Switching automatically saves your current lateral settings (Corner Lookahead, Steering Ramp Rate, Highway Weave Smoothing, and Lateral Controller) for the mode you are leaving, and restores your previously saved values for the mode you are entering — or loads defaults if none exist yet. Note: UseActionHeadCurvature switches live (~1 s), while Corner Lookahead and Lateral Controller apply after restarting the KA2 service.",
         beforeOff = "OFF (default): Uses plan-derived curvature (PDC). Restores your saved PDC profile (defaults: Lookahead 0.0 s, Ramp Rate 3, Smoothing 0, PID).",
         afterOn = "ON: Uses the model's direct action[0,0] curvature. Restores your saved action-head profile (defaults: Lookahead 0.0 s, Ramp Rate 3, Smoothing 0, Torque).",
-    )
-    val navSourceHelp = OptionHelp(
-        key = "NavLocationSource",
-        title = "Navigation Location Source",
-        technical = "Sets the persistent NavLocationSource param: 'phone' = this app sends Mapbox road matches over BLE (NavRoadMatch), 'device' = KA2 matches its own GNSS. Switching clears the current match and forces a reroute if a route is loaded. On 'phone', KA2 falls back to its own GPS once the phone goes quiet and retakes the phone match when it returns.",
-        beforeOff = "Use KA2 GPS: KA2 navigates from its own GNSS receiver, no phone needed.",
-        afterOn = "Use Phone GPS: phone GPS drives guidance (usually fresher in city/tunnels); keep the app alive in the background.",
     )
     val remoteSupportHelp = OptionHelp(
         key = "remoteSupport",
@@ -430,7 +425,7 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
             val vehicleKeywords = "vehicle drive config path offset corner lookahead dnga steering ramp rate steer delta longitudinal personality initial cruise speed features package lks-tactile ignore-dm stock-acc gsm apn car model preset presets profile highway weave smoothing jerk follow time lateral controller torque pid"
             val wifiKeywords = "wifi hotspot scan connect forget network"
             val sshKeywords = "ssh github keys public key"
-            val systemKeywords = "system maintenance phone gps ka2 gps remote support reset calibration format sd reboot camera height h nav control debug last nav position accept terms training tnc dtc clear error codes location source"
+            val systemKeywords = "system maintenance phone gps ka2 gps remote support reset calibration format sd reboot camera height h nav control debug last nav position accept terms training tnc dtc clear error codes"
 
             val showTogglesSection = query.isEmpty() || matches(togglesKeywords) || toggleOptions.any { matches(it.title) || matches(it.key) || matches(it.technical) }
             val showUpdatesSection = query.isEmpty() || matches(updatesKeywords)
@@ -1130,8 +1125,8 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
                         Spacer(Modifier.height(6.dp))
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = { repo.updateAction("check") }, enabled = dev.isOffroad && !isBusy) { Text("1. Check") }
-                        OutlinedButton(onClick = { repo.updateAction("fetch") }, enabled = dev.isOffroad && !isBusy) { Text("2. Fetch") }
+                        OutlinedButton(onClick = { repo.updateAction("check") }, enabled = isConnected && dev.isOffroad && !isBusy) { Text("1. Check") }
+                        OutlinedButton(onClick = { repo.updateAction("fetch") }, enabled = isConnected && dev.isOffroad && !isBusy) { Text("2. Fetch") }
                         Button(
                             onClick = {
                                 confirmAction = "Install update and reboot KA2? Keep USB-C power connected." to {
@@ -1153,7 +1148,6 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
                     )
                     // KA2's updated.py only ever fetches its `origin` remote, so this field must be
                     // pushed to KA2 or the branch list and the download source disagree.
-                    val repoValid = Regex("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$").matches(repoInput.trim())
                     Text(
                         text = "KA2 downloads from origin: ${dev.updaterOriginRepo.ifBlank { "unknown" }}",
                         style = MaterialTheme.typography.labelSmall,
@@ -1249,9 +1243,8 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
                         onClick = {
                             val b = branchInput.trim()
                             if (b.isNotEmpty()) {
-                                if (repoValid && repoInput.trim().lowercase() != dev.updaterOriginRepo.trim().lowercase()) {
-                                    repo.setUpdaterRemote(repoInput.trim())
-                                }
+                                // setUpdaterRemote runs only after the safety check passes; flipping
+                                // origin first left KA2 pointed at a branch it then refused to switch to.
                                 scope.launch {
                                     safetyChecking = true
                                     val res = GithubBranchClient.runAntiBrickSafetyCheck(repoInput, b, dev)
@@ -1380,27 +1373,6 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
                     )
                     Spacer(Modifier.height(6.dp))
                     var lookaheadVal by remember(dev.cornerLookahead) { mutableStateOf(dev.cornerLookahead.ifBlank { "0.0" }) }
-    var pendingRebootLabel by remember { mutableStateOf<String?>(null) }
-    if (pendingRebootLabel != null) {
-        AlertDialog(
-            onDismissRequest = { pendingRebootLabel = null },
-            title = { Text("Reboot KA2 to apply?") },
-            text = {
-                Text("${pendingRebootLabel} has been saved on KA2. It takes effect after KA2 restarts. Reboot now?")
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        pendingRebootLabel = null
-                        repo.reboot()
-                    }
-                ) { Text("Reboot Now") }
-            },
-            dismissButton = {
-                TextButton(onClick = { pendingRebootLabel = null }) { Text("Later") }
-            },
-        )
-    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1564,7 +1536,6 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
                                         OutlinedButton(
                                             onClick = {
                                                 repo.saveConfig(mapOf("HighwaySmoothingLevel" to valStr))
-                                                pendingRebootLabel = "Highway Smoothing ($label)"
                                             },
                                             enabled = enabled,
                                             modifier = Modifier.weight(1f),
@@ -1603,7 +1574,6 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
                                         OutlinedButton(
                                             onClick = {
                                                 repo.saveConfig(mapOf("LongJerkPct" to valStr))
-                                                pendingRebootLabel = "Longitudinal Jerk ($label)"
                                             },
                                             enabled = enabled,
                                             modifier = Modifier.weight(1f),
@@ -1634,7 +1604,6 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
                                         OutlinedButton(
                                             onClick = {
                                                 repo.saveConfig(mapOf("LongFollowTimeS" to valStr))
-                                                pendingRebootLabel = "Follow Time ($label)"
                                             },
                                             enabled = enabled,
                                             modifier = Modifier.weight(1f),
@@ -1757,6 +1726,8 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
                                                 "LateralController" to targetLatCtrl,
                                             )
                                         )
+                                        // Also swaps LateralController + CornerLookahead, which only load at start.
+                                        pendingRebootLabel = "Lateral Curvature Source"
                                     },
                                 )
                             }
@@ -1983,8 +1954,8 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
                     onToggle = { expandedSection = if (expandedSection == "wifi") "" else "wifi" },
                 ) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = { repo.scanWifi() }) { Text("Scan Wi-Fi") }
-                        OutlinedButton(onClick = { repo.setHotspot(!dev.hotspotEnabled) }) {
+                        Button(onClick = { repo.scanWifi() }, enabled = isConnected) { Text("Scan Wi-Fi") }
+                        OutlinedButton(onClick = { repo.setHotspot(!dev.hotspotEnabled) }, enabled = isConnected) {
                             Text(if (dev.hotspotEnabled) "Disable Hotspot" else "Enable Hotspot")
                         }
                     }
@@ -2065,7 +2036,7 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
                     Spacer(Modifier.height(6.dp))
                     Button(
                         onClick = { repo.setGithubSsh(githubUserInput.trim(), githubKeyInput.trim()) },
-                        enabled = githubUserInput.isNotBlank(),
+                        enabled = isConnected && githubUserInput.isNotBlank(),
                     ) { Text("Save GitHub SSH") }
                 }
             }
@@ -2081,17 +2052,11 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
                     onHelp = { helpDialog = systemHelp },
                     onToggle = { expandedSection = if (expandedSection == "system") "" else "system" },
                 ) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = { repo.setNavLocationSource("phone") }) { Text("Use Phone GPS") }
-                        // recovery path if the phone app died while it owned the nav source
-                        OutlinedButton(onClick = { repo.setNavLocationSource("device") }) { Text("Use KA2 GPS") }
-                        HelpIconButton(navSourceHelp) { helpDialog = it }
-                    }
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        OutlinedButton(onClick = { repo.remoteSupport() }) { Text("Remote Support") }
+                        OutlinedButton(onClick = { repo.remoteSupport() }, enabled = isConnected) { Text("Remote Support") }
                         HelpIconButton(remoteSupportHelp) { helpDialog = it }
                     }
                     Spacer(Modifier.height(8.dp))
@@ -2124,12 +2089,12 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
                     // Phase 1 readouts: lastNavPosition & collapsible navControl debug strip
                     val pos = dev.lastNavPosition
                     Text(
-                        text = if (pos != null) {
+                        text = if (pos != null && pos.hasFix) {
                             "KA2 GPS: %.5f, %.5f".format(pos.latitude, pos.longitude) +
                                 (pos.accuracyM?.let { " (±%.0fm)".format(it) }.orEmpty()) +
                                 (pos.bearingDeg?.let { " • %.0f°".format(it) }.orEmpty())
                         } else {
-                            "KA2 GPS: waiting for fix"
+                            "KA2 GPS: not reporting"
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = Color(0xFF93C5FD),
@@ -2185,12 +2150,12 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick = {
                             confirmAction = "Reset steering/camera calibration?" to { repo.resetCalibration() }
-                        }) { Text("Reset Calib") }
+                        }, enabled = isConnected) { Text("Reset Calib") }
                         OutlinedButton(
                             onClick = {
                                 confirmAction = "Format SD card? All driving videos will be erased." to { repo.formatSd() }
                             },
-                            enabled = dev.isOffroad,
+                            enabled = isConnected && dev.isOffroad,
                         ) { Text("Format SD") }
                         Button(onClick = {
                             confirmAction = "Reboot KA2 now?" to {
@@ -2283,6 +2248,26 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
         )
     }
 
+    pendingRebootLabel?.let { label ->
+        AlertDialog(
+            onDismissRequest = { pendingRebootLabel = null },
+            title = { Text("Reboot KA2 to apply?") },
+            text = {
+                Text("$label has been saved on KA2. It takes effect after KA2 restarts. Reboot now?")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        pendingRebootLabel = null
+                        repo.reboot()
+                    }
+                ) { Text("Reboot Now") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingRebootLabel = null }) { Text("Later") }
+            },
+        )
+    }
     safetyDialog?.let { (branch, res) ->
         AlertDialog(
             onDismissRequest = { safetyDialog = null },
@@ -2305,6 +2290,9 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
             confirmButton = {
                 Button(
                     onClick = {
+                        if (repoValid && repoInput.trim().lowercase() != dev.updaterOriginRepo.trim().lowercase()) {
+                            repo.setUpdaterRemote(repoInput.trim())
+                        }
                         repo.changeTargetBranch(branch)
                         safetyDialog = null
                     },

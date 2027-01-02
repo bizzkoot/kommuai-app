@@ -32,6 +32,8 @@ data class DriveLogEntry(
     val totalDurationMs: Long,
     val assistedDurationMs: Long,
     val points: List<DriveLogPoint>,
+    // First GPS timestamp of each realdata segment (1-minute chunks); empty for phone-recorded trips.
+    val segmentStartsMs: Map<Int, Long> = emptyMap(),
 ) {
     val assistedDistancePct: Int
         get() = if (totalDistanceM > 1.0) ((assistedDistanceM / totalDistanceM) * 100.0).toInt().coerceIn(0, 100) else 0
@@ -204,10 +206,11 @@ class DriveLogStore(
         saveToDisk(updated)
     }
 
+    @Synchronized
     fun deleteTrip(id: String) {
         val updated = _logs.value.filterNot { it.id == id }
         _logs.value = updated
-        scope.launch { saveToDisk(updated) }
+        saveToDisk(updated)
     }
 
     private fun formatCoordLabel(pt: DriveLogPoint?): String {
@@ -249,6 +252,11 @@ class DriveLogStore(
                     )
                 }
                 obj.put("points", pts)
+                val segs = JSONArray()
+                for ((seg, ts) in e.segmentStartsMs) {
+                    segs.put(JSONArray().apply { put(seg); put(ts) })
+                }
+                obj.put("segStarts", segs)
                 arr.put(obj)
             }
             file.writeText(arr.toString())
@@ -291,6 +299,14 @@ class DriveLogStore(
                             totalDurationMs = obj.optLong("totalDurationMs", 0L),
                             assistedDurationMs = obj.optLong("assistedDurationMs", 0L),
                             points = pts,
+                            segmentStartsMs = obj.optJSONArray("segStarts")?.let { segArr ->
+                                buildMap {
+                                    for (i in 0 until segArr.length()) {
+                                        val pair = segArr.optJSONArray(i) ?: continue
+                                        put(pair.optInt(0), pair.optLong(1))
+                                    }
+                                }
+                            } ?: emptyMap(),
                         )
                     )
                 }

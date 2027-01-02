@@ -15,7 +15,12 @@ import com.kommu.companion.KommuCompanionApp
 class KommuCarAppService : CarAppService() {
 
     override fun createHostValidator(): HostValidator {
-        return HostValidator.ALLOW_ALL_HOSTS_VALIDATOR
+        // ALLOW_ALL lets any app on the phone bind this service and drive the route actions.
+        // hosts_allowlist_sample carries the real Android Auto (com.google.android.projection
+        // .gearhead) and AAOS host signatures, so it is also valid for release builds.
+        return HostValidator.Builder(this)
+            .addAllowedHosts(androidx.car.app.R.array.hosts_allowlist_sample)
+            .build()
     }
 
     override fun onCreateSession(): Session {

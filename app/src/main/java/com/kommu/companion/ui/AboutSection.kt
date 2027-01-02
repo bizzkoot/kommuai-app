@@ -32,7 +32,7 @@ private val CURRENT_VERSION_NOTES = listOf(
     "Free Malaysia GPS navigation (MapLibre + OpenFreeMap + Photon/Nominatim + OSRM) with EN/BM voice guidance.",
     "60fps frame-interpolated Drive HUD with live lanes, path, and lead cars.",
     "Local phone-GPS drive logs, SD card dashcam streaming, and optional BLE qlog summary sync.",
-    "Automatic capability detection that works on upstream bukapilot and greys out custom-fork-only controls with hints.",
+    "Automatic capability detection that works on upstream bukapilot: custom-fork-only controls are hidden or gated with hints.",
     "Portable Backup & Restore (JSON) compatible between debug and release builds, plus in-app GitHub release update check.",
 )
 

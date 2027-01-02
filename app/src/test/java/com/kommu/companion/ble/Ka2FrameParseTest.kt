@@ -90,4 +90,39 @@ class Ka2FrameParseTest {
         assertEquals(mapOf("752.6.6" to true, "427.3.4" to false, "520.1.3" to true), cand)
         assertTrue(parseDriveModeCandidates(null).isEmpty())
     }
+
+    @Test
+    fun diagDirtyBoolIsParsed() {
+        // Firmware sends a msgpack bool; int("dirty") used to swallow it and always report 0.
+        assertEquals(1, parseDiagMap(mapOf("commit" to "abc", "dirty" to true))!!.dirty)
+        assertEquals(0, parseDiagMap(mapOf("commit" to "abc", "dirty" to false))!!.dirty)
+        assertEquals(1, parseDiagMap(mapOf("commit" to "abc", "dirty" to 1))!!.dirty)
+    }
+
+    @Test
+    fun gpsPositionReadsFirmwareFieldNames() {
+        val pos = parseGpsPosition(
+            mapOf(
+                "latitude" to 3.1,
+                "longitude" to 101.6,
+                "horizontalAccuracyM" to 7.5,
+                "hasFix" to false,
+                "speedMps" to 12.0,
+                "unixTimestampMillis" to 1_700_000_000_000L,
+            )
+        )!!
+        assertEquals(7.5, pos.accuracyM!!, 0.0001)
+        assertFalse(pos.hasFix)
+        assertEquals(12.0, pos.speedMps!!, 0.0001)
+        assertEquals(1_700_000_000_000L, pos.timestampMs)
+        assertTrue(parseGpsPosition(mapOf("latitude" to 3.1, "longitude" to 101.6))!!.hasFix)
+    }
+
+    @Test
+    fun navControlOverridesComeFromBooleans() {
+        val nc = parseNavControl(mapOf("gasPressed" to true, "brakePressed" to false, "steeringPressed" to false))!!
+        assertEquals("gas", nc.overrides)
+        assertEquals("steer+brake", parseNavControl(mapOf("steeringPressed" to true, "brakePressed" to true))!!.overrides)
+        assertEquals("none", parseNavControl(mapOf("shouldStop" to false))!!.overrides)
+    }
 }

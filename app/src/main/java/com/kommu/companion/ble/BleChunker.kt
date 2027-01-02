@@ -18,6 +18,8 @@ object BleConstants {
 
     const val CHUNK_SIZE = 240
     const val CHUNK_TIMEOUT_MS = 1000L
+    // msgId is one byte, so a message can never span more than 255 chunks.
+    const val MAX_PAYLOAD_BYTES = 255 * CHUNK_SIZE
 }
 
 class BleChunker {
@@ -30,7 +32,9 @@ class BleChunker {
         counters[channel] = msgId
 
         val totalSegments = (payload.size + chunkSize - 1) / chunkSize
-        require(channel in 0..255 && totalSegments <= 255) { "BLE chunk header overflow" }
+        require(channel in 0..255 && payload.size <= BleConstants.MAX_PAYLOAD_BYTES) {
+            "BLE chunk header overflow (${payload.size} bytes)"
+        }
 
         val packets = ArrayList<ByteArray>(totalSegments)
         for (segIdx in 0 until totalSegments) {
