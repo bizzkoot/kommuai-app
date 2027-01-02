@@ -918,6 +918,19 @@ fun DeviceSettingsScreen(repo: Ka2Repository) {
                                 afterOn = "ON: brake press keeps lateral steering active, drops gas/brake commands; release resumes both steering and speed control. Leave OFF unless you are happy after testing.",
                             ),
                         ),
+                        ForkToggleOption(
+                            key = "LaneCenteringAssist",
+                            label = "Lane Centering Assist (LCA)",
+                            checked = dev.laneCenteringAssist,
+                            supported = dev.supportsLaneCenteringAssist,
+                            help = OptionHelp(
+                                key = "LaneCenteringAssist",
+                                title = "Lane Centering Assist (LCA)",
+                                technical = "LaneCenteringAssist in ka2_lat_tune.json, read live by modeld (~1 s). Adds a slow, bounded nudge to the plan-derived curvature: compares the planned path against the lane center 15 m ahead, low-passes that offset over 2 s, ignores anything inside ±0.20 m, then applies 0.20 m/s² per m of excess, clamped to 0.13 m/s², scaled by 1/v². Tapers to zero between 60 and 80 km/h and is off below 25 km/h. Gates: lateral active, no blinkers, no steering press, both inner lane lines at prob >= 0.7, lane width 1.8-5.5 m. Committed in firmware 0bd9dd88f (plan compared at its true 15 m x, not time-indexed).",
+                                beforeOff = "OFF (default): PDC plan-derived curvature only, stock lane wander unchanged.",
+                                afterOn = "ON: adds a slow gentle correction toward lane center at 25-80 km/h (strongest 45-60 km/h), cancels on blinkers/override/lost lanes; not yet verified on road — bench/off-road check first.",
+                            ),
+                        ),
                     )
                     forkToggles.filter { opt ->
                         opt.supported && (query.isEmpty() || matches(opt.label) || matches(opt.key) ||

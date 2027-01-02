@@ -150,7 +150,9 @@ class SelfTestReportTest {
             dngaSteerDeltaUp = "5",
         )
         val tune = buildTuneLine(dev)
-        assertEquals("controller=torque smoothing=30 jerk=50% follow=1.30s lookahead=0.10 deltaUp=5", tune)
+        assertEquals("controller=torque smoothing=30 jerk=50% follow=1.30s lookahead=0.10 deltaUp=5 lca=off", tune)
+        assertEquals("controller=torque smoothing=30 jerk=50% follow=1.30s lookahead=0.10 deltaUp=5 lca=on",
+            buildTuneLine(dev.copy(laneCenteringAssist = true)))
         val report = buildSelfTestReport(diag = null, candidates = emptyMap(), tune = tune)
         assertTrue(report.contains("Tune: controller=torque smoothing=30"))
     }

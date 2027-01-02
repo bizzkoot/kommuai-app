@@ -390,3 +390,12 @@
 - **Verified:** `gradle testDebugUnitTest assembleDebug --offline` → `BUILD SUCCESSFUL` (25 unit tests, 0 failures).
 - **Not verified:** no phone connected — the switch is compiled/type-checked only; it appears only once the KA2 reports the key (`71bae8d`+).
 - **Session 35 addendum (2027-01-01):** the switch now saves its own state (`kommu_nav` prefs key `use_action_head_curvature`, included in app backups) and recalls it on open — default off (plan-derived curvature) when unset; a device settings echo (`UseActionHeadCurvature` key) overwrites the local value once received. Help text rewritten to describe the full behaviour delta of `action[0,0]` and drops the dated incident history.
+
+### Session 36 — 2027-01-02 — Companion UI for `LaneCenteringAssist` (LCA)
+- **Why:** firmware `f1adca4` added `ka2_lat_tune.json` key `LaneCenteringAssist` (default `"0"` = off) for the slow, bounded lane-centering nudge; `0bd9dd8` fixed its 15 m lookahead axis (`plan[:, POSITION.start]`) and the sign-convention notes. The app had no toggle and `appbridged` did not whitelist the write.
+- **Device (`kommuai-rel` `0bd9dd8` + `4327f1c`, `op10_pre_release_2_release`, pushed, deployed on KA2):** `appbridged.py` `saveConfig` whitelist now pops `LaneCenteringAssist` into `write_lat_tune()`; read path already merges `read_lat_tune()`. On-device tests 20/20, `kommu` active, `/data` 2.2 G / 5.6 G free.
+- **App (`Ka2Repository.kt`):** `Ka2DeviceState` gains `laneCenteringAssist` (Boolean, default false) + `supportsLaneCenteringAssist` (`containsKey` pattern).
+- **App (`DeviceSettingsScreen.kt`):** `ForkToggleOption` "Lane Centering Assist (LCA)" in the fork-toggles list below MADS, with full help: 15 m lookahead, 2 s offset low-pass, ±0.20 m deadband, 0.20 m/s² per m, 0.13 m/s² clamp, 1/v² scaling, taper 60→80 km/h, off < 25 km/h, gates (latActive, no blinker, no steering press, both inner lane probs ≥ 0.7, lane width 1.8–5.5 m), and "not yet verified on road".
+- **App:** `BackupRestoreSection.kt` key list + `SelfTestStore.buildTuneLine` (`lca=on/off`).
+- **Verified:** `gradle testDebugUnitTest assembleDebug` → `BUILD SUCCESSFUL` (SelfTestReportTest updated for the new `lca=` suffix). APK built (62.5 MB), not installed (no phone/emulator attached).
+- **Not verified:** the toggle has not been exercised over BLE against the real KA2, and the assist itself has never been active on road.

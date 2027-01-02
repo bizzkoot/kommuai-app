@@ -182,6 +182,9 @@ data class Ka2DeviceState(
     // Lateral curvature source: false = plan-derived (default), true = model action head
     val useActionHeadCurvature: Boolean = false,
     val supportsUseActionHeadCurvature: Boolean = false,
+    // Lane centering assist: slow bounded nudge added to plan-derived curvature (firmware default OFF)
+    val laneCenteringAssist: Boolean = false,
+    val supportsLaneCenteringAssist: Boolean = false,
     val supportsGreenLightAlert: Boolean = false,
     val supportsLeadDepartingAlert: Boolean = false,
     val supportsSharpCurveAlert: Boolean = false,
@@ -815,6 +818,8 @@ class Ka2Repository(val ble: Ka2BleManager) {
             supportsLateralController = prev.supportsLateralController || m.containsKey("LateralController"),
             useActionHeadCurvature = parseBoolParam(m["UseActionHeadCurvature"]) ?: prev.useActionHeadCurvature,
             supportsUseActionHeadCurvature = prev.supportsUseActionHeadCurvature || m.containsKey("UseActionHeadCurvature"),
+            laneCenteringAssist = parseBoolParam(m["LaneCenteringAssist"]) ?: prev.laneCenteringAssist,
+            supportsLaneCenteringAssist = prev.supportsLaneCenteringAssist || m.containsKey("LaneCenteringAssist"),
             supportsGreenLightAlert = prev.supportsGreenLightAlert || m.containsKey("GreenLightAlert"),
             supportsLeadDepartingAlert = prev.supportsLeadDepartingAlert || m.containsKey("LeadDepartingAlert"),
             supportsSharpCurveAlert = prev.supportsSharpCurveAlert || m.containsKey("SharpCurveAlert"),

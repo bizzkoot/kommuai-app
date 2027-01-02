@@ -67,7 +67,8 @@ internal fun buildTuneLine(dev: Ka2DeviceState): String =
         " jerk=${dev.longJerkPct}%" +
         " follow=${dev.longFollowTimeS}s" +
         " lookahead=${dev.cornerLookahead.ifBlank { "?" }}" +
-        " deltaUp=${dev.dngaSteerDeltaUp.ifBlank { "?" }}"
+        " deltaUp=${dev.dngaSteerDeltaUp.ifBlank { "?" }}" +
+        " lca=${if (dev.laneCenteringAssist) "on" else "off"}"
 
 // torqued sanity band = PERODUA_ALZA prior [1.75, 1.75, 0.12] +/- factor_sanity (0.3), override.toml
 internal const val LTP_FACTOR_MIN = 1.225
